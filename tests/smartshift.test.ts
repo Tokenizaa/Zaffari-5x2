@@ -298,3 +298,145 @@ describe('SmartShift — Suite Completa de Regras, Seed Zaffari e Motor 5x2', ()
     expect(zaffariCount).toBe(47);
   });
 });
+
+import { buildInitialUnits } from '../src/engine/zaffariUnits.ts';
+import {
+  DEFAULT_LABOR_RULES,
+  validateScheduleCompliance as validateLocalCompliance,
+} from '../src/engine/laborEngine.ts';
+import { enumerateDates, runLocal5x2Optimizer } from '../src/engine/optimizerEngine.ts';
+import {
+  autoDetectColumnMapping,
+  buildScheduleExcelBuffer,
+  buildSchedulePdfDoc,
+  buildStandardTemplateBuffer,
+  detectEmployeesSheetName,
+  extractEmployeesFromRows,
+  parseWorkbookArrayBuffer,
+} from '../src/lib/spreadsheet.ts';
+
+describe('Zaffari 5x2 — Motor Local em Navegador, Planilha Padrão e Exportação PDF/Excel', () => {
+  it('7. Base local contém todas as 47 unidades reais (42 Zaffari/Bourbon + 5 Cestto) com horários comerciais separados', () => {
+    const units = buildInitialUnits();
+    expect(units.length).toBe(47);
+    expect(units.filter((u) => u.brandGroup === 'Zaffari/Bourbon').length).toBe(42);
+    expect(units.filter((u) => u.brandGroup === 'Cestto').length).toBe(5);
+
+    const country = units.find((u) => u.internalCode === 'ZAF-POA-010');
+    const mon = country?.operatingHours?.find((h) => h.dayType === 'monday');
+    expect(mon?.openTime).toBe('07:30');
+    expect(mon?.closeTime).toBe('00:00');
+    expect(mon?.closesNextDay).toBe(true);
+  });
+
+  it('8. Gera Zaffari_5x2_Modelo_Importacao.xlsx com 4 abas, reimporta via ExcelJS, otimiza 5x2 e exporta Excel + PDF válidos', async () => {
+    const templateBuf = await buildStandardTemplateBuffer();
+    expect(templateBuf.byteLength).toBeGreaterThan(2000);
+
+    const bundle = await parseWorkbookArrayBuffer(templateBuf, 'Zaffari_5x2_Modelo_Importacao.xlsx');
+    expect(bundle.sheetNames).toEqual(['Funcionarios', 'Funcionamento', 'Demanda', 'Instrucoes']);
+    expect(bundle.operatingHoursImported.length).toBe(7);
+    expect(bundle.demandsImported.length).toBe(5);
+
+    const empSheet = detectEmployeesSheetName(bundle.sheetNames);
+    const rows = bundle.sheets[empSheet];
+    const mapping = autoDetectColumnMapping(Object.keys(rows[0]));
+    const importedEmps = extractEmployeesFromRows(rows, mapping, 'Hiper Zaffari Jardim Botânico');
+    expect(importedEmps.length).toBe(8);
+    expect(importedEmps.every((e) => e.status === 'valid')).toBe(true);
+
+    const units = buildInitialUnits();
+    const jb = units[0];
+    const dates = enumerateDates('2026-12-21', '2026-12-27');
+
+    const sectorNames = Array.from(new Set(importedEmps.map((e) => e.sectorName)));
+    const sectors: Sector[] = sectorNames.map((name, idx) => ({
+      id: `sec-${idx}`,
+      unitId: jb.id,
+      code: name.slice(0, 3).toUpperCase(),
+      name,
+      openTime: '07:30',
+      closeTime: '22:30',
+      active: true,
+      requirements: [{ dayType: 'weekday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 }],
+    }));
+
+    const employees: Employee[] = importedEmps.map((e, i) => ({
+      id: `emp-${i}`,
+      organizationId: 'zaffari-local',
+      unitId: jb.id,
+      sectorId: sectors.find((s) => s.name === e.sectorName)!.id,
+      sectorName: e.sectorName,
+      registrationCode: e.registrationCode,
+      fullName: e.fullName,
+      roleTitle: e.roleTitle,
+      jobFunction: e.roleTitle,
+      contractType: 'CLT',
+      weeklyHoursLimit: e.weeklyHoursLimit,
+      dailyHoursLimit: 8,
+      hasCompensationAgreement: false,
+      habitualStart: e.habitualStart,
+      habitualEnd: e.habitualEnd,
+      breakMinutes: e.breakMinutes,
+      currentRegime: '6x1',
+      currentRestDays: e.currentRestDays,
+      preferredRestDays: [],
+      restrictions: [],
+      skills: [],
+      isDemo: false,
+      active: true,
+    }));
+
+    const result = runLocal5x2Optimizer({
+      unitId: jb.id,
+      scenarioId: 'sc-local-test',
+      dates,
+      sectors,
+      employees,
+      operatingHours: jb.operatingHours || [],
+      laborRules: DEFAULT_LABOR_RULES,
+      strategy: 'coverage_first',
+      sundayRule: '1_in_3',
+      preferConsecutiveRest: true,
+    });
+
+    expect(result.status).toBe('completed');
+    expect(result.metrics.mandatoryViolationsCount).toBe(0);
+
+    // Every employee gets 2 rest days in 7-day period
+    for (const emp of employees) {
+      const empRests = result.assignments.filter((a) => a.employeeId === emp.id && a.assignmentType === 'rest');
+      expect(empRests.length).toBe(2);
+    }
+
+    const complianceCheck = validateLocalCompliance({
+      assignments: result.assignments,
+      employees,
+      rules: DEFAULT_LABOR_RULES,
+      dates,
+    });
+    expect(complianceCheck.filter((v) => v.severity === 'mandatory_violation').length).toBe(0);
+
+    const outExcel = await buildScheduleExcelBuffer({
+      unitName: jb.name,
+      periodLabel: '2026-12-21 a 2026-12-27',
+      dates,
+      assignments: result.assignments,
+      coverage: result.coverage,
+      validations: result.validations,
+      sectors,
+      operatingHours: jb.operatingHours || [],
+    });
+    expect(outExcel.byteLength).toBeGreaterThan(2000);
+
+    const outPdf = buildSchedulePdfDoc({
+      unitName: jb.name,
+      periodLabel: '2026-12-21 a 2026-12-27',
+      dates,
+      assignments: result.assignments,
+      validations: result.validations,
+    });
+    expect(outPdf.getNumberOfPages()).toBe(1);
+  });
+});
+

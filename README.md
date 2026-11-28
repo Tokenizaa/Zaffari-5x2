@@ -1,37 +1,40 @@
-# SmartShift — Plataforma Inteligente de Gestão e Otimização de Escalas 5x2
+# Zaffari 5x2 — Gerador Inteligente de Escalas
 
-Plataforma SaaS multiunidade para redes de supermercados, hipermercados e atacadistas, com separação estrita entre **horário comercial da loja** e **jornada de trabalho individual dos colaboradores**.
+Ferramenta operacional especializada para **conversão e otimização de escalas 6x1 para o regime 5x2** nas unidades do **Grupo Zaffari** (42 lojas Zaffari/Bourbon) e **Cestto** (5 unidades atacadistas), mantendo separação estrita entre **horário comercial da loja** e **jornada individual dos colaboradores**.
 
-## Arquitetura do Projeto
+## Fluxo Principal (Modo Provisório Local em Navegador)
 
-- **Frontend (`src/`)**: React 19, TypeScript, Tailwind CSS v4, Lucide Icons, SheetJS (`xlsx`), ExcelJS, jsPDF.
-- **Backend (`server.ts`, `server/`)**: Express + API REST tipada com autenticação (`scrypt` + token HMAC em memória), RBAC por organização/unidade, trilha de auditoria e persistência SQLite (`data/smartshift.db`).
-- **Supabase (`supabase/migrations/`)**:
-  - `0001_initial_schema.sql`: 28 tabelas relacionais completas para PostgreSQL.
-  - `0002_rls_policies.sql`: Políticas de Row Level Security (RLS) por organização e unidade.
-- **Motor de Otimização (`optimizer/solver.py` e `server/optimizer/engine.ts`)**:
-  - Microsserviço independente Python + FastAPI + Google OR-Tools CP-SAT em `optimizer/solver.py`.
-  - Motor matemático integrado equivalente em TypeScript quando `OPTIMIZER_SERVICE_URL` não estiver configurado.
-- **Base Oficial Grupo Zaffari (`server/seeds/zaffariData.ts`)**:
-  - Seed idempotente das **47 unidades reais** (42 supermercados/hipermercados Zaffari e Bourbon + 5 atacadistas Cestto), preservando horários editados manualmente (`user_modified`).
+A interface abre diretamente na tela principal, sem login, senha ou dependências externas obrigatórias:
 
-## Instalação e Execução Local
+1. **Gerar escala (`src/pages/GeneratePage.tsx`)**:
+   - Seletor com todas as **47 unidades reais** do Grupo Zaffari e Cestto (`src/engine/zaffariUnits.ts`).
+   - Botão **Baixar planilha padrão** (`Zaffari_5x2_Modelo_Importacao.xlsx` com abas `Funcionarios`, `Funcionamento`, `Demanda` e `Instrucoes`).
+   - Upload de `.xlsx` ou `.csv` via ExcelJS + parser CSV com detecção automática e mapeamento manual de colunas.
+   - Botão **GERAR NOVA ESCALA**, executando o motor matemático 5x2 em TypeScript diretamente no navegador (`src/engine/optimizerEngine.ts`).
+2. **Configurações (`src/pages/ConfigPage.tsx`)**:
+   - Horário comercial por dia da semana e feriados (incluindo fechamentos após `00:00`), regras trabalhistas (CLT e transição Decreto nº 13.173/2026 / Portaria MTE nº 2.041/2026: `44h -> 42h -> 40h`) e demanda mínima/ideal por setor.
+3. **Resultados (`src/pages/ResultsPage.tsx`)**:
+   - Grade Funcionário × Dia com edição manual inline e revalidação trabalhista instantânea, comparativo **Original (6x1) vs Nova (5x2)**, cobertura operacional com desconto de intervalo intrajornada e botão único **EXPORTAR ESCALA** (`Baixar em PDF` / `Baixar em Excel`).
+4. **Histórico (`src/pages/HistoryPage.tsx`)**:
+   - Registro temporário em memória da sessão atual do navegador para reabrir escalas geradas.
+
+## Infraestrutura Preservada (Desativada no Fluxo Ativo)
+
+Para futura reativação de persistência e backend corporativo sem retrabalho, permanecem preservados no repositório:
+
+- **Supabase (`supabase/migrations/`)**: `0001_initial_schema.sql` e `0002_rls_policies.sql`, além do cliente `@supabase/supabase-js` e `server/supabase.ts`.
+- **Backend (`server.ts`, `server/`)**: API Express, autenticação/RBAC e camada SQLite (`server/db.ts`).
+- **Microsserviço OR-Tools (`optimizer/solver.py`)**: Solver Python FastAPI + CP-SAT para execução server-side quando habilitado.
+
+## Execução e Testes
 
 ```bash
 npm install
 npm run dev
 ```
 
-Para executar os testes automatizados:
+Para executar os testes automatizados (`vitest`):
 
 ```bash
 npm test
 ```
-
-## Configuração de Serviços Externos
-
-Copie `.env.example` e configure as variáveis no painel de segredos:
-
-- `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`: habilitam a conexão remota com o Supabase. Enquanto não configuradas, a aplicação opera sobre SQLite local persistente e informa explicitamente na aba **Configurações** que o Supabase remoto não está conectado.
-- `OPTIMIZER_SERVICE_URL`: URL do microsserviço Python OR-Tools (`cd optimizer && pip install -r requirements.txt && uvicorn solver:app --port 8001`).
-- `ADMIN_PASSCODE`: opcional para definir previamente a senha administrativa; se vazio, o primeiro acesso exibe o formulário de criação do Administrador Geral.
