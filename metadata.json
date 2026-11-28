@@ -1,0 +1,6 @@
+{
+  "name": "SmartShift — Gestão de Escalas",
+  "description": "Plataforma empresarial multiunidade para gestão, compliance trabalhista e otimização matemática de escalas 5x2 para redes de supermercados.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

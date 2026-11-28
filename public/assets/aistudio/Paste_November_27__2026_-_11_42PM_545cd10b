@@ -1,0 +1,1053 @@
+A aplicação precisa nascer com uma característica fundamental: **multiunidade, multissetor e multi-horário de funcionamento**.
+
+Isso muda bastante o projeto. Não podemos criar um gerador de escalas que considere apenas os funcionários e seus horários. Ele precisa compreender a operação de cada supermercado.
+
+Por exemplo:
+
+- Loja A abre às 7h e fecha às 22h.
+- Loja B abre às 8h e fecha às 23h.
+- Loja C abre às 9h e fecha às 21h.
+- Todas funcionam aos domingos.
+- Cada unidade possui setores, equipes, demandas e horários próprios.
+- Os funcionários precisam ter dois dias de descanso, distribuídos sem comprometer a operação.
+
+Também precisamos permitir que cada unidade tenha horários especiais por dia da semana, inclusive domingos e feriados.
+
+**Minha decisão arquitetural:** construir um SaaS administrativo multiunidade, com Supabase como backend real, e um motor de otimização de escalas independente da interface. Assim, poderemos evoluir o algoritmo sem precisar reconstruir o aplicativo.
+
+## **7. Prompt mestre para o Google AI Studio**
+
+O prompt abaixo já direciona a criação do produto completo: frontend, backend, banco Supabase, autenticação, importação de planilhas, motor de escalas e interface administrativa.
+
+Também estabeleci uma regra importante: não criar apenas telas demonstrativas. Os módulos precisam funcionar com persistência real no Supabase, e as operações simuladas precisam ser identificadas como simulações.
+
+Prompt completo de construção
+
+# PROJETO: SMARTSHIFT — PLATAFORMA INTELIGENTE DE GESTÃO E OTIMIZAÇÃO DE ESCALAS
+
+## 1. PAPEL E OBJETIVO
+
+Você é uma equipe multidisciplinar composta por:
+
+- Product Manager Sênior.
+- Arquiteto de Software.
+- Engenheiro Full Stack.
+- Especialista em Supabase e PostgreSQL.
+- Engenheiro de algoritmos e otimização operacional.
+- Especialista em UX/UI.
+- Especialista em gestão de jornadas e escalas de trabalho.
+
+Sua missão é PROJETAR, DESENVOLVER E ENTREGAR uma aplicação web completa para gestão e otimização automatizada de escalas de trabalho de redes de supermercados com múltiplas unidades.
+
+Não entregue somente um protótipo visual, landing page ou dashboard com dados estáticos.
+
+Construa uma aplicação funcional, com frontend, backend, banco de dados Supabase, autenticação, persistência, importação de planilhas, processamento de dados, motor de geração de escalas e relatórios.
+
+O produto deverá ser preparado para atender redes com dezenas de lojas, milhares de funcionários e diferentes operações.
+
+Nome provisório: **SmartShift**.
+
+Idioma: português brasileiro.
+
+Localização: Brasil.
+
+Fuso horário padrão: America/Sao_Paulo.
+
+Moeda: BRL.
+
+---
+
+## 2. PROBLEMA QUE A APLICAÇÃO PRECISA RESOLVER
+
+Grandes redes de supermercados possuem diversas unidades, cada uma com:
+
+- Horários próprios de abertura e fechamento.
+- Funcionamento em todos os dias da semana, inclusive domingos.
+- Diferentes setores.
+- Diferentes necessidades de funcionários por horário.
+- Funcionários com jornadas e horários de entrada e saída distintos.
+- Diferentes cargos, funções e contratos.
+- Necessidades operacionais que variam conforme o dia da semana.
+
+A mudança do regime de trabalho 6x1 para 5x2 exige reorganizar as jornadas e distribuir dois dias de descanso semanal sem comprometer a operação das unidades.
+
+Atualmente, essa reorganização pode exigir muito trabalho manual do RH e dos responsáveis pelas lojas.
+
+O SmartShift deverá automatizar esse processo.
+
+O usuário importa uma planilha contendo os funcionários e suas jornadas atuais, configura as regras de funcionamento e as necessidades operacionais, e o sistema gera propostas de novas escalas.
+
+O resultado deverá ser uma escala operacionalmente viável, juridicamente parametrizada, verificável e exportável.
+
+**Princípio central: não basta distribuir duas folgas. É necessário garantir que cada unidade tenha funcionários suficientes, nos setores corretos, durante todos os horários de funcionamento.**
+
+---
+
+## 3. ARQUITETURA MULTIUNIDADE
+
+A aplicação deve nascer com arquitetura multi-tenant e multiunidade.
+
+Hierarquia:
+
+Organização → Unidades → Setores → Funcionários → Jornadas → Escalas.
+
+### 3.1 Organização
+
+Permitir cadastrar uma ou mais organizações.
+
+Cada organização possui:
+
+- Nome.
+- CNPJ.
+- Identificação.
+- Configurações gerais.
+- Unidades vinculadas.
+- Administradores.
+- Políticas de jornada.
+- Regras operacionais.
+
+### 3.2 Unidades
+
+Cada supermercado deve possuir configuração independente.
+
+Cadastrar:
+
+- Nome da unidade.
+- Código interno.
+- Endereço.
+- Cidade.
+- Estado.
+- CNPJ, quando aplicável.
+- Horário de abertura.
+- Horário de fechamento.
+- Horários por dia da semana.
+- Funcionamento aos domingos.
+- Funcionamento em feriados.
+- Horários especiais.
+- Setores existentes.
+- Quantidade de funcionários.
+- Responsável pela unidade.
+
+IMPORTANTE: os horários não podem ser globais.
+
+Cada unidade precisa ter sua própria programação semanal.
+
+Exemplo:
+
+Unidade A:
+
+- Segunda a sábado: 07h às 22h.
+- Domingo: 08h às 20h.
+
+Unidade B:
+
+- Segunda a sábado: 08h às 23h.
+- Domingo: 09h às 21h.
+
+Unidade C:
+
+- Segunda a sábado: 09h às 21h.
+- Domingo: 09h às 20h.
+
+Esses horários são apenas exemplos. O sistema deverá permitir qualquer configuração.
+
+Suportar horários que ultrapassem a meia-noite.
+
+### 3.3 Calendário operacional
+
+Criar calendário por unidade com:
+
+- Dias normais.
+- Domingos.
+- Feriados nacionais.
+- Feriados estaduais.
+- Feriados municipais.
+- Datas especiais.
+- Alterações excepcionais de horário.
+
+Uma unidade pode fechar em determinado feriado enquanto outra permanece aberta.
+
+---
+
+## 4. GESTÃO DE SETORES
+
+Permitir cadastrar setores independentes em cada unidade.
+
+Exemplos:
+
+- Frente de caixa.
+- Açougue.
+- Padaria.
+- Hortifrúti.
+- Reposição.
+- Depósito.
+- Frios e laticínios.
+- Mercearia.
+- Limpeza.
+- Prevenção de perdas.
+- Atendimento.
+- Administrativo.
+- Recebimento de mercadorias.
+
+Cada setor deve possuir:
+
+- Nome.
+- Código.
+- Unidade vinculada.
+- Horários de funcionamento.
+- Quantidade mínima de funcionários por faixa horária.
+- Quantidade ideal de funcionários.
+- Funções necessárias.
+- Responsável.
+- Regras específicas.
+
+Permitir criar setores personalizados.
+
+### Demanda por faixa horária
+
+O sistema precisa permitir estabelecer a necessidade de funcionários por intervalos.
+
+Exemplo: frente de caixa.
+
+| Horário | Mínimo necessário |
+| ------- | ----------------- |
+| 07h–09h | 4                 |
+| 09h–12h | 10                |
+| 12h–14h | 8                 |
+| 14h–17h | 10                |
+| 17h–20h | 14                |
+| 20h–22h | 6                 |
+
+Esses valores devem ser configuráveis por unidade, setor e dia da semana.
+
+Não assumir que a demanda de segunda-feira é igual à de domingo.
+
+---
+
+## 5. CADASTRO E IMPORTAÇÃO DE FUNCIONÁRIOS
+
+O cadastro manual deverá existir, mas a principal entrada de dados será por planilhas Excel e CSV.
+
+Cada funcionário poderá possuir:
+
+- Matrícula.
+- Nome.
+- Unidade.
+- Setor.
+- Cargo.
+- Função.
+- Jornada contratual.
+- Carga horária semanal.
+- Horário habitual de entrada.
+- Horário habitual de saída.
+- Intervalo.
+- Dias trabalhados.
+- Folgas atuais.
+- Regime atual.
+- Data de admissão.
+- Tipo de contrato.
+- Restrições de horário.
+- Preferências de folga, quando aplicáveis.
+- Qualificações e competências.
+- Situação ativa/inativa.
+
+Não exigir informações pessoais desnecessárias.
+
+### 5.1 Importador inteligente
+
+Criar importador com:
+
+1. Upload de XLSX, XLS e CSV.
+2. Leitura de múltiplas abas.
+3. Identificação automática das colunas.
+4. Pré-visualização dos dados.
+5. Associação das colunas da planilha aos campos do sistema.
+6. Identificação de funcionários duplicados.
+7. Identificação de horários inválidos.
+8. Identificação de dados ausentes.
+9. Identificação de inconsistências.
+10. Confirmação antes da importação.
+11. Relatório de sucesso e falhas.
+
+Criar mapeamento reutilizável de modelos de planilhas.
+
+O sistema deve aceitar planilhas com formatos diferentes, sem exigir que o usuário reorganize manualmente todos os dados.
+
+Preservar os dados originais e manter histórico de importações.
+
+Não sobrescrever funcionários existentes sem confirmação.
+
+---
+
+## 6. MOTOR INTELIGENTE DE GERAÇÃO DE ESCALAS
+
+Este é o núcleo mais importante do produto.
+
+Desenvolver um motor matemático de otimização, preferencialmente utilizando Google OR-Tools com CP-SAT, em um serviço Python independente.
+
+Não utilizar IA generativa como mecanismo principal de distribuição dos horários.
+
+O motor precisa trabalhar com restrições obrigatórias e preferências otimizáveis.
+
+### 6.1 Entradas
+
+O algoritmo deverá receber:
+
+- Funcionários.
+- Unidades.
+- Setores.
+- Cargos.
+- Jornadas contratuais.
+- Cargas horárias.
+- Horários de funcionamento.
+- Demanda operacional.
+- Disponibilidade.
+- Restrições individuais.
+- Regras trabalhistas vigentes.
+- Convenções e acordos coletivos aplicáveis.
+- Período de planejamento.
+
+### 6.2 Restrições obrigatórias
+
+Implementar mecanismos de validação para:
+
+- Limite diário de trabalho.
+- Limite semanal de trabalho.
+- Dois períodos de descanso semanal de 24 horas, conforme as regras aplicáveis.
+- Intervalo mínimo entre jornadas.
+- Intervalos intrajornada.
+- Limite de dias consecutivos trabalhados.
+- Restrições contratuais.
+- Restrições individuais cadastradas.
+- Regras de domingos.
+- Regras de feriados.
+- Regras específicas por categoria ou instrumento coletivo.
+- Compatibilidade entre cargo, função e setor.
+
+As regras precisam ser parametrizáveis e versionadas.
+
+Não transformar uma preferência operacional em obrigação legal.
+
+Não permitir que o algoritmo resolva uma incompatibilidade simplesmente ignorando uma restrição obrigatória.
+
+### 6.3 Distribuição dos descansos
+
+O sistema deve distribuir os dois dias de descanso de forma inteligente.
+
+Exemplo:
+
+| Funcionário | Segunda  | Terça    | Quarta   | Quinta   | Sexta    | Sábado   | Domingo  |
+| ----------- | -------- | -------- | -------- | -------- | -------- | -------- | -------- |
+| João        | Trabalho | Trabalho | Folga    | Trabalho | Trabalho | Folga    | Trabalho |
+| Maria       | Folga    | Trabalho | Trabalho | Trabalho | Folga    | Trabalho | Trabalho |
+| Pedro       | Trabalho | Folga    | Trabalho | Trabalho | Trabalho | Trabalho | Folga    |
+
+Exemplo ilustrativo, sujeito às regras e ao período de referência configurado.
+
+O algoritmo deverá evitar:
+
+- Concentração excessiva de folgas.
+- Falta de funcionários em determinados horários.
+- Sobrecarga de funcionários específicos.
+- Distribuição injusta dos domingos.
+- Repetição excessiva dos mesmos padrões.
+
+### 6.4 Cobertura operacional
+
+O sistema deverá calcular a cobertura de cada setor em intervalos de 15, 30 ou 60 minutos.
+
+Comparar:
+
+- Funcionários disponíveis.
+- Funcionários escalados.
+- Demanda mínima.
+- Demanda ideal.
+- Déficit.
+- Excedente.
+
+A cobertura deverá considerar também os intervalos de refeição.
+
+Não considerar um funcionário em intervalo como disponível para atender a demanda.
+
+### 6.5 Objetivos de otimização
+
+O motor deverá buscar:
+
+1. Cumprimento integral das restrições obrigatórias.
+2. Cobertura mínima de todos os setores.
+3. Distribuição equilibrada das folgas.
+4. Distribuição equilibrada dos domingos.
+5. Redução de alterações em relação à escala atual, quando possível.
+6. Redução de horas extras.
+7. Redução de ociosidade.
+8. Respeito às preferências individuais.
+9. Distribuição justa dos horários de abertura e fechamento.
+10. Estabilidade das escalas ao longo das semanas.
+
+Utilizar otimização multiobjetivo com pesos configuráveis.
+
+### 6.6 Quando não existir solução
+
+Não inventar uma escala viável.
+
+Exibir:
+
+- Restrições conflitantes.
+- Setores com déficit.
+- Horários sem cobertura.
+- Quantidade de funcionários adicionais necessários, quando calculável.
+- Restrições que impedem a geração.
+
+Permitir executar novamente a otimização após ajustes.
+
+---
+
+## 7. MOTOR DE REGRAS TRABALHISTAS
+
+Criar um módulo independente chamado Compliance Trabalhista.
+
+Considerar as normas brasileiras aplicáveis, especialmente:
+
+- Constituição Federal.
+- CLT.
+- Legislação de repouso semanal remunerado.
+- Decreto nº 13.173/2026.
+- Portaria MTE nº 2.041/2026, incluindo retificações.
+- Convenções e acordos coletivos.
+- Normas específicas do comércio.
+- Regras de trabalho aos domingos e feriados.
+
+### Parâmetros iniciais da transição
+
+Configurar as seguintes fases, sujeitas à validação do enquadramento jurídico de cada trabalhador:
+
+- Até 15/12/2026: regras anteriores aplicáveis.
+- A partir de 16/12/2026: limite normal de 8 horas diárias e 42 horas semanais.
+- A partir de 16/12/2027: limite normal de 8 horas diárias e 40 horas semanais.
+
+A aplicação de jornadas superiores a oito horas diárias deverá exigir identificação de instrumento legal de compensação aplicável.
+
+Para atividades comerciais, considerar a exigência de coincidência do repouso semanal com o domingo pelo menos uma vez a cada três semanas, conforme a regulamentação aplicável.
+
+Os dois descansos semanais devem ser considerados na geração das escalas.
+
+ATENÇÃO:
+
+Não assumir que todos os trabalhadores possuem o mesmo regime.
+
+Não assumir que 42 horas divididas por cinco dias autorizam automaticamente 8h24 de trabalho diário.
+
+Não presumir que todos os contratos, convenções ou acordos coletivos são idênticos.
+
+Permitir cadastrar regras específicas por categoria, unidade e funcionário.
+
+Toda regra deverá possuir:
+
+- Identificação.
+- Fonte normativa.
+- Artigo ou dispositivo.
+- Vigência inicial.
+- Vigência final.
+- Aplicabilidade.
+- Parâmetros.
+- Responsável pela validação.
+
+O sistema deve sinalizar regras pendentes de validação jurídica e impedir que sejam tratadas como homologadas.
+
+Criar histórico de alterações legislativas.
+
+---
+
+## 8. MÓDULO DE SIMULAÇÃO
+
+Permitir que o gestor execute diferentes cenários sem alterar a escala oficial.
+
+Exemplos:
+
+- Cenário A: distribuição de folgas priorizando cobertura.
+- Cenário B: distribuição priorizando equilíbrio entre funcionários.
+- Cenário C: preservação máxima dos horários atuais.
+- Cenário D: reforço nos horários de maior movimento.
+
+Permitir comparar cenários:
+
+- Horas trabalhadas.
+- Quantidade de folgas.
+- Cobertura operacional.
+- Déficit de funcionários.
+- Excesso de funcionários.
+- Alterações de horários.
+- Distribuição de domingos.
+- Violações.
+- Indicadores de eficiência.
+
+Permitir salvar, duplicar, comparar e excluir simulações.
+
+---
+
+## 9. DASHBOARD EXECUTIVO
+
+Criar dashboard profissional com visão consolidada da organização.
+
+Indicadores:
+
+- Total de unidades.
+- Total de funcionários.
+- Escalas geradas.
+- Escalas pendentes de aprovação.
+- Unidades com inconsistências.
+- Setores com déficit.
+- Cobertura operacional média.
+- Horas planejadas.
+- Horas excedentes.
+- Distribuição de folgas.
+- Situação da adequação trabalhista.
+
+Filtros:
+
+- Organização.
+- Unidade.
+- Setor.
+- Período.
+- Situação da escala.
+
+Permitir navegar da visão geral até a escala individual do funcionário.
+
+Não usar dados fictícios como se fossem dados reais.
+
+Se a organização ainda não tiver dados, apresentar estado vazio com instruções para importar a primeira planilha.
+
+---
+
+## 10. GESTÃO VISUAL DE ESCALAS
+
+Criar uma interface de calendário com:
+
+- Visualização semanal.
+- Visualização mensal.
+- Visualização por unidade.
+- Visualização por setor.
+- Visualização por funcionário.
+- Visualização por turno.
+
+Utilizar cores discretas para diferenciar:
+
+- Trabalho.
+- Folga.
+- Intervalo.
+- Férias.
+- Afastamento.
+- Feriado.
+
+Permitir ajustes manuais de horários e folgas.
+
+Toda alteração manual deverá executar novamente as validações pertinentes.
+
+Apresentar conflitos imediatamente.
+
+Registrar quem alterou, quando alterou e qual era o valor anterior.
+
+Não permitir publicar uma escala com violações obrigatórias não resolvidas.
+
+---
+
+## 11. APROVAÇÃO E PUBLICAÇÃO
+
+Implementar fluxo:
+
+Rascunho → Simulação → Validação → Aprovação → Publicação.
+
+Perfis:
+
+- Administrador geral.
+- Gestor de RH.
+- Gerente regional.
+- Gerente de unidade.
+- Supervisor de setor.
+- Visualizador.
+
+O administrador geral poderá acessar todas as unidades autorizadas.
+
+O gerente de unidade poderá acessar somente sua unidade.
+
+O supervisor poderá acessar os setores autorizados.
+
+O sistema deverá manter histórico de aprovações e publicações.
+
+Uma escala publicada deverá possuir versão e período de validade.
+
+Alterações posteriores devem gerar uma nova versão, sem apagar o histórico.
+
+---
+
+## 12. EXPORTAÇÃO E RELATÓRIOS
+
+Implementar exportação real para:
+
+- Excel XLSX.
+- CSV.
+- PDF.
+
+Relatórios:
+
+1. Escala geral da unidade.
+2. Escala individual.
+3. Escala por setor.
+4. Escala de domingos.
+5. Distribuição de folgas.
+6. Cobertura por faixa horária.
+7. Horas planejadas por funcionário.
+8. Inconsistências trabalhistas.
+9. Comparativo entre escala antiga e nova.
+10. Histórico de alterações.
+
+A planilha exportada deverá ter layout profissional, com identificação da unidade, período e data de geração.
+
+---
+
+## 13. SUPABASE — BACKEND E BANCO DE DADOS
+
+Utilizar Supabase como infraestrutura principal.
+
+Implementar:
+
+- Supabase Auth.
+- PostgreSQL.
+- Row Level Security.
+- Supabase Storage.
+- Edge Functions, quando apropriado.
+- Migrations SQL versionadas.
+- Políticas de autorização.
+- Índices.
+- Relacionamentos.
+- Auditoria.
+
+### Estrutura inicial de tabelas
+
+Criar migrations para:
+
+1. organizations
+2. organization_members
+3. units
+4. unit_operating_hours
+5. unit_special_dates
+6. sectors
+7. sector_operating_hours
+8. sector_staffing_requirements
+9. employees
+10. employee_contracts
+11. employee_skills
+12. employee_availability
+13. employee_restrictions
+14. schedule_rules
+15. labor_rule_versions
+16. collective_agreements
+17. schedule_periods
+18. schedule_scenarios
+19. schedule_assignments
+20. schedule_breaks
+21. schedule_rest_days
+22. schedule_validations
+23. schedule_approvals
+24. schedule_publications
+25. spreadsheet_imports
+26. spreadsheet_import_rows
+27. audit_logs
+28. holidays
+
+Criar relacionamentos e constraints adequados.
+
+Não armazenar informações deriváveis desnecessariamente.
+
+Criar políticas RLS para impedir que usuários acessem dados de organizações ou unidades sem autorização.
+
+A segurança não pode depender apenas dos filtros do frontend.
+
+O backend deverá validar permissões em todas as operações sensíveis.
+
+### Segurança
+
+- Nunca colocar service_role no frontend.
+- Não expor credenciais.
+- Usar variáveis de ambiente.
+- Validar uploads.
+- Controlar acesso aos arquivos.
+- Implementar autorização por organização e unidade.
+- Registrar operações críticas.
+
+Criar arquivo `.env.example`.
+
+---
+
+## 14. BACKEND E SERVIÇOS
+
+Separar responsabilidades em módulos.
+
+Sugestão:
+
+- API de organizações.
+- API de unidades.
+- API de setores.
+- API de funcionários.
+- API de importação.
+- API de escalas.
+- API de simulações.
+- API de validação.
+- API de relatórios.
+- API de aprovação.
+
+O motor de otimização deverá ser independente da interface.
+
+Criar contratos de entrada e saída tipados.
+
+Processamentos demorados deverão ser executados de forma assíncrona, com estados:
+
+- Pendente.
+- Processando.
+- Concluído.
+- Falhou.
+
+Registrar erros e permitir reprocessamento seguro.
+
+---
+
+## 15. DESIGN SYSTEM E EXPERIÊNCIA VISUAL
+
+Quero um produto com aparência de software empresarial moderno.
+
+Referências estéticas:
+
+- Linear.
+- Stripe.
+- Meta Business.
+- Interfaces administrativas profissionais.
+
+Diretrizes:
+
+- Design minimalista.
+- Fundo claro.
+- Predominância de branco e cinza muito claro.
+- Azul escuro ou azul institucional como cor de destaque.
+- Tipografia moderna.
+- Boa hierarquia visual.
+- Espaçamento consistente.
+- Tabelas profissionais.
+- Cards objetivos.
+- Navegação lateral.
+- Cabeçalho limpo.
+- Ícones Lucide.
+- Responsividade para desktop, tablet e celular.
+
+NÃO utilizar:
+
+- Glassmorphism.
+- Gradientes exagerados.
+- Fundo escuro como padrão.
+- Animações desnecessárias.
+- Cards excessivamente grandes.
+- Interfaces carregadas.
+- Cores vibrantes em excesso.
+- Elementos decorativos sem função.
+
+A interface deve priorizar produtividade.
+
+### Navegação principal
+
+- Visão geral.
+- Organizações.
+- Unidades.
+- Setores.
+- Funcionários.
+- Importar planilha.
+- Escalas.
+- Simulador.
+- Cobertura operacional.
+- Validação trabalhista.
+- Relatórios.
+- Aprovações.
+- Configurações.
+
+Criar uma experiência visual completa para cada módulo.
+
+---
+
+## 16. TECNOLOGIAS
+
+Utilizar preferencialmente:
+
+Frontend:
+
+- React.
+- TypeScript.
+- Vite ou Next.js, conforme a compatibilidade do ambiente.
+- Tailwind CSS.
+- shadcn/ui.
+- Lucide React.
+- TanStack Query.
+- React Hook Form.
+- Zod.
+- Biblioteca de calendário adequada.
+
+Backend:
+
+- Supabase.
+- PostgreSQL.
+- Supabase Auth.
+- Supabase Storage.
+- Edge Functions quando necessário.
+
+Motor de otimização:
+
+- Python.
+- Google OR-Tools.
+- CP-SAT.
+- API REST tipada.
+
+Importação:
+
+- SheetJS ou ExcelJS.
+
+Exportação:
+
+- ExcelJS.
+- Biblioteca PDF adequada.
+
+Testes:
+
+- Vitest.
+- Playwright.
+- Testes de integração.
+- Testes do motor de otimização.
+
+Utilizar versões estáveis e compatíveis das dependências.
+
+---
+
+## 17. TESTES OBRIGATÓRIOS
+
+Criar testes para:
+
+1. Importação de funcionários.
+2. Detecção de duplicidades.
+3. Funcionários com diferentes jornadas.
+4. Unidades com diferentes horários.
+5. Funcionamento aos domingos.
+6. Unidades com horários especiais.
+7. Distribuição de duas folgas.
+8. Intervalo entre jornadas.
+9. Limites diários e semanais.
+10. Cobertura por setor.
+11. Cobertura durante intervalos.
+12. Distribuição de domingos.
+13. Ausência de solução matemática.
+14. Aprovação de escalas.
+15. Permissões RLS.
+16. Exportação Excel.
+17. Exportação PDF.
+18. Alteração manual de escala.
+19. Histórico de auditoria.
+20. Isolamento entre organizações.
+
+Criar cenários sintéticos para validar o motor.
+
+Um cenário de teste deve conter pelo menos:
+
+- 3 unidades.
+- Horários diferentes.
+- Funcionamento aos domingos.
+- 5 setores por unidade.
+- Funcionários com diferentes jornadas.
+- Demandas diferentes por horário.
+
+Validar que o motor consegue produzir escalas viáveis quando existem recursos suficientes e identificar corretamente quando não existem.
+
+---
+
+## 18. DADOS DEMONSTRATIVOS
+
+Criar uma organização demonstrativa claramente identificada como DEMO.
+
+Cadastrar:
+
+- 3 supermercados fictícios.
+- 5 setores por supermercado.
+- Horários diferentes.
+- Funcionamento de domingo.
+- Funcionários fictícios.
+- Demandas operacionais diferentes.
+
+Utilizar esses dados para demonstrar a aplicação.
+
+Os dados demonstrativos não podem ser confundidos com dados reais ou importados.
+
+Disponibilizar uma opção de limpeza dos dados de demonstração.
+
+---
+
+## 19. ENTREGÁVEIS TÉCNICOS
+
+Entregar:
+
+1. Aplicação frontend funcional.
+2. Backend funcional.
+3. Projeto Supabase estruturado.
+4. Migrations SQL completas.
+5. Políticas RLS.
+6. Serviço de otimização.
+7. Sistema de autenticação.
+8. Importador de planilhas.
+9. Gerador de escalas.
+10. Sistema de validação.
+11. Dashboard.
+12. Relatórios.
+13. Testes automatizados.
+14. Documentação técnica.
+15. Arquivo `.env.example`.
+16. Instruções de instalação.
+17. Instruções de configuração do Supabase.
+18. Instruções de execução local.
+19. Documentação da arquitetura.
+20. Documentação das regras do motor de otimização.
+
+Não afirmar que o Supabase está conectado se as credenciais e a conexão real não foram configuradas.
+
+Não afirmar que as migrations foram aplicadas remotamente sem evidência.
+
+Não utilizar localStorage como substituto permanente do banco de dados.
+
+---
+
+## 20. EXECUÇÃO DO PROJETO
+
+Trabalhe em etapas, mas não interrompa o desenvolvimento para solicitar autorização a cada módulo.
+
+### FASE 1 — Fundação
+
+- Estrutura do projeto.
+- Design system.
+- Navegação.
+- Autenticação.
+- Estrutura do banco.
+- Migrations.
+- RLS.
+
+### FASE 2 — Cadastros e importação
+
+- Organizações.
+- Unidades.
+- Horários.
+- Setores.
+- Funcionários.
+- Importação de planilhas.
+
+### FASE 3 — Motor de escalas
+
+- Regras trabalhistas.
+- Demandas operacionais.
+- Otimização matemática.
+- Distribuição de folgas.
+- Cobertura operacional.
+- Identificação de conflitos.
+
+### FASE 4 — Gestão e simulação
+
+- Calendários.
+- Escalas.
+- Simulações.
+- Ajustes manuais.
+- Comparações.
+- Aprovações.
+
+### FASE 5 — Relatórios e finalização
+
+- Exportações.
+- Auditoria.
+- Testes completos.
+- Documentação.
+- Revisão de segurança.
+- Revisão visual.
+
+Ao concluir cada fase, execute os testes pertinentes e corrija os problemas encontrados antes de avançar.
+
+Não entregue somente relatórios de defeitos que possam ser corrigidos. Corrija-os, teste novamente e prossiga.
+
+---
+
+## 21. CRITÉRIOS DE ACEITAÇÃO
+
+A aplicação somente poderá ser considerada funcional quando for possível:
+
+1. Criar uma organização.
+2. Cadastrar diversas unidades.
+3. Configurar horários diferentes por unidade e dia da semana.
+4. Configurar funcionamento aos domingos.
+5. Cadastrar diferentes setores.
+6. Configurar demanda de funcionários por faixa horária.
+7. Importar uma planilha real.
+8. Interpretar e validar seus dados.
+9. Armazenar funcionários no Supabase.
+10. Configurar as regras de jornada.
+11. Gerar uma escala 5x2 por otimização matemática.
+12. Verificar cobertura de todos os setores.
+13. Identificar conflitos.
+14. Comparar escalas.
+15. Ajustar horários manualmente.
+16. Validar novamente após os ajustes.
+17. Aprovar e publicar escalas.
+18. Exportar os resultados.
+19. Consultar histórico.
+20. Respeitar o isolamento de dados entre organizações.
+
+---
+
+## 22. ORIENTAÇÃO FINAL
+
+Não simplifique o projeto para produzir rapidamente um dashboard bonito.
+
+O objetivo é criar um produto de verdade, com arquitetura consistente e capacidade de evolução.
+
+Priorize:
+
+1. Funcionalidade real.
+2. Integridade dos dados.
+3. Segurança.
+4. Precisão do algoritmo.
+5. Conformidade trabalhista.
+6. Experiência visual.
+7. Escalabilidade.
+
+Comece examinando os recursos disponíveis no ambiente Google AI Studio.
+
+Crie a estrutura completa do projeto e implemente os módulos.
+
+Se algum serviço depender de credenciais externas, construa sua integração corretamente, documente as variáveis necessárias e deixe explícito o que depende de configuração externa.
+
+Não substitua integrações reais por respostas simuladas.
+
+Ao final, apresente:
+
+- O que foi implementado.
+- O que está funcionando.
+- O que foi testado.
+- O que está conectado ao Supabase.
+- Quais migrations foram aplicadas.
+- Quais funcionalidades dependem de credenciais.
+- Quais limitações permanecem.
+
+**RESULTADO ESPERADO: uma plataforma empresarial completa de gestão e otimização automatizada de escalas 5x2 para redes de supermercados multiunidade.**
+
+## **8. Uma decisão importante antes de avançarmos**
+
+Há uma particularidade que quero preservar desde o início: não podemos confundir o horário de funcionamento da loja com a jornada de trabalho do funcionário.
+
+Por exemplo, uma loja que funciona das 7h às 23h precisa de equipes distribuídas ao longo de 16 horas, mas cada funcionário cumpre sua própria jornada e seus intervalos.
+
+Além disso, a legislação prevê uma transição em duas etapas: 42 horas semanais a partir de 16/12/2026 e 40 horas a partir de 16/12/2027, mantendo o limite normal de oito horas diárias, ressalvadas as hipóteses legais de compensação.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://www.gov.br\&sz=32)
+
+Secretaria de Comunicação Social+2
+
+
+
+**Minha recomendação:** depois que o AI Studio gerar a primeira versão, precisamos testar com uma planilha real anonimizada, de uma unidade, antes de validar o motor para toda a rede. Isso permitirá descobrir os formatos efetivamente utilizados pelo RH e evitar desenvolver o algoritmo baseado em suposições.
