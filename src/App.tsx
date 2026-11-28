@@ -1,11 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Layout } from './components/Layout';
 import { GeneratePage } from './pages/GeneratePage';
+import { EmployeesPage } from './pages/EmployeesPage';
 import { ConfigPage } from './pages/ConfigPage';
 import { ResultsPage } from './pages/ResultsPage';
-import { HistoryPage } from './pages/HistoryPage';
+import { HelpPage } from './pages/HelpPage';
 import { buildInitialUnits } from './engine/zaffariUnits';
-import { DEFAULT_LABOR_RULES } from './engine/laborEngine';
+import {
+  DEFAULT_LABOR_RULES,
+  PORTARIA_2041_RULES,
+  computeWorkedMinutes,
+  evaluateJourneyConsistency,
+  isRestAssignmentType,
+} from './engine/laborEngine';
+import { buildDemoScenarioData } from './engine/demoScenario';
 import {
   enumerateDates,
   finalizeLocalSolution,
@@ -19,12 +27,20 @@ import type {
   Sector,
   Unit,
   UnitOperatingHour,
+  UnitSpecialDate,
 } from './types/smartshift';
-import type { LaborConfigState, NavTab, ScheduleRunRecord } from './types/zaffari5x2';
 import type {
-  ColumnMapping,
-  ImportedEmployeeRow,
-  ImportedWorkbookBundle,
+  LaborConfigState,
+  NavTab,
+  ScheduleRunRecord,
+  ThemeMode,
+} from './types/zaffari5x2';
+import {
+  normalizeTime,
+  validateImportedRow,
+  type ColumnMapping,
+  type ImportedEmployeeRow,
+  type ImportedWorkbookBundle,
 } from './lib/spreadsheet';
 
 const DEFAULT_MAPPING: ColumnMapping = {
@@ -64,6 +80,17 @@ function buildDefaultSectors(unit: Unit): Sector[] {
 }
 
 function buildActiveLaborRules(config: LaborConfigState): LaborRuleVersion[] {
+  if (config.transitionPhase === 'auto_normative') {
+    return PORTARIA_2041_RULES.map((template) => ({
+      ...template,
+      minInterShiftRestMinutes: config.minInterShiftHours * 60,
+      minBreakMinutesForOver6h: config.minBreakMinutesForOver6h,
+      maxConsecutiveWorkDays: config.maxConsecutiveWorkDays,
+      weeklyRestDaysRequired: config.weeklyRestDaysRequired,
+      sundayRule: config.sundayRule,
+    }));
+  }
+
   const chosenId =
     config.transitionPhase === 'base_44'
       ? 'rule-clt-base'
@@ -71,15 +98,23 @@ function buildActiveLaborRules(config: LaborConfigState): LaborRuleVersion[] {
         ? 'rule-dec-42h'
         : 'rule-dec-40h';
 
-  const template = DEFAULT_LABOR_RULES.find((r) => r.id === chosenId) || DEFAULT_LABOR_RULES[1];
+  const template = DEFAULT_LABOR_RULES.find((r) => r.id === chosenId) || DEFAULT_LABOR_RULES[0];
   return [
     {
       ...template,
       effectiveFrom: '2020-01-01',
       effectiveTo: null,
       maxDailyMinutes: config.maxDailyHours * 60,
+      maxWeeklyMinutes: config.maxWeeklyHours * 60,
       minInterShiftRestMinutes: config.minInterShiftHours * 60,
+      minBreakMinutesForOver6h: config.minBreakMinutesForOver6h,
+      maxConsecutiveWorkDays: config.maxConsecutiveWorkDays,
+      weeklyRestDaysRequired: config.weeklyRestDaysRequired,
       sundayRule: config.sundayRule,
+      validationStatus:
+        config.transitionPhase === 'custom'
+          ? config.customRuleValidationStatus
+          : template.validationStatus,
     },
   ];
 }
@@ -92,83 +127,194 @@ function normalizeText(s: string): string {
     .trim();
 }
 
-export default function App() {
-  const [units, setUnits] = useState<Unit[]>(() => buildInitialUnits());
-  const [selectedUnitId, setSelectedUnitId] = useState<string>(() => buildInitialUnits()[0].id);
-  const [activeTab, setActiveTab] = useState<NavTab>('generate');
+function restLabelsToNums(labels: string[]): number[] {
+  const restDayNums: number[] = [];
+  for (const rd of labels) {
+    const low = normalizeText(rd);
+    if (low.includes('seg')) restDayNums.push(0);
+    else if (low.includes('ter')) restDayNums.push(1);
+    else if (low.includes('qua')) restDayNums.push(2);
+    else if (low.includes('qui')) restDayNums.push(3);
+    else if (low.includes('sex')) restDayNums.push(4);
+    else if (low.includes('sab')) restDayNums.push(5);
+    else if (low.includes('dom')) restDayNums.push(6);
+  }
+  return restDayNums;
+}
 
+export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>('light');
+  const [activeTab, setActiveTab] = useState<NavTab>('generate');
+  const [dataMode, setDataMode] = useState<'real' | 'demo'>('real');
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
+
+  // Real operational state (isolated from Demo and per Unit)
+  const [realUnits, setRealUnits] = useState<Unit[]>(() => buildInitialUnits());
+  const [selectedRealUnitId, setSelectedRealUnitId] = useState<string>(
+    () => buildInitialUnits()[0].id
+  );
+  const [realSectorsByUnit, setRealSectorsByUnit] = useState<Record<string, Sector[]>>(() => {
+    const first = buildInitialUnits()[0];
+    return { [first.id]: buildDefaultSectors(first) };
+  });
+  const [realEmployees, setRealEmployees] = useState<Employee[]>([]);
   const [startDate, setStartDate] = useState<string>('2026-12-21');
   const [endDate, setEndDate] = useState<string>('2026-12-27');
 
+  // Demo isolated state
+  const [demoState, setDemoState] = useState<{
+    unit: Unit;
+    sectors: Sector[];
+    employees: Employee[];
+    startDate: string;
+    endDate: string;
+  } | null>(null);
+
+  const [helpModuleId, setHelpModuleId] = useState<number>(1);
   const [laborConfig, setLaborConfig] = useState<LaborConfigState>({
-    transitionPhase: 'phase1_42',
+    transitionPhase: 'auto_normative',
     sundayRule: '1_in_3',
-    preferConsecutiveRest: true,
+    enforceNonConsecutiveRest: true,
+    requireMandatoryCoverage: true,
     strategy: 'coverage_first',
     maxDailyHours: 8,
+    maxWeeklyHours: 42,
     minInterShiftHours: 11,
+    minBreakMinutesForOver6h: 60,
+    maxConsecutiveWorkDays: 6,
+    weeklyRestDaysRequired: 2,
+    customRuleValidationStatus: 'homologated',
   });
 
-  const [sectors, setSectors] = useState<Sector[]>(() => buildDefaultSectors(buildInitialUnits()[0]));
+  function openHelp(moduleId?: number) {
+    if (typeof moduleId === 'number') setHelpModuleId(moduleId);
+    setActiveTab('help');
+  }
+
+  // Spreadsheet preview state
   const [workbook, setWorkbook] = useState<ImportedWorkbookBundle | null>(null);
   const [selectedSheetName, setSelectedSheetName] = useState<string>('');
   const [columnMapping, setColumnMapping] = useState<ColumnMapping>(DEFAULT_MAPPING);
-  const [importedEmployees, setImportedEmployees] = useState<ImportedEmployeeRow[]>([]);
+  const [importedRows, setImportedRows] = useState<ImportedEmployeeRow[]>([]);
 
+  // Session run history
   const [history, setHistory] = useState<ScheduleRunRecord[]>([]);
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [activeRealRunId, setActiveRealRunId] = useState<string | null>(null);
+  const [activeDemoRunId, setActiveDemoRunId] = useState<string | null>(null);
 
-  const selectedUnit = useMemo(
-    () => units.find((u) => u.id === selectedUnitId) || units[0],
-    [units, selectedUnitId]
+  const activeUnits = useMemo(
+    () => (dataMode === 'demo' && demoState ? [demoState.unit] : realUnits),
+    [dataMode, demoState, realUnits]
   );
 
+  const selectedUnit = useMemo(() => {
+    if (dataMode === 'demo' && demoState) return demoState.unit;
+    return realUnits.find((u) => u.id === selectedRealUnitId) || realUnits[0];
+  }, [dataMode, demoState, realUnits, selectedRealUnitId]);
+
+  const realSectors = useMemo(() => {
+    const unit = realUnits.find((u) => u.id === selectedRealUnitId) || realUnits[0];
+    return realSectorsByUnit[selectedRealUnitId] || buildDefaultSectors(unit);
+  }, [realSectorsByUnit, selectedRealUnitId, realUnits]);
+
+  const activeSectors = useMemo(() => {
+    if (dataMode === 'demo' && demoState) return demoState.sectors;
+    return realSectors;
+  }, [dataMode, demoState, realSectors]);
+
+  const activeEmployees = useMemo(() => {
+    if (dataMode === 'demo' && demoState) return demoState.employees;
+    return realEmployees;
+  }, [dataMode, demoState, realEmployees]);
+
+  const activeStartDate = dataMode === 'demo' && demoState ? demoState.startDate : startDate;
+  const activeEndDate = dataMode === 'demo' && demoState ? demoState.endDate : endDate;
+
+  const activeRunId = dataMode === 'demo' ? activeDemoRunId : activeRealRunId;
   const activeRun = useMemo(
     () => history.find((h) => h.id === activeRunId) || null,
     [history, activeRunId]
   );
 
+  function updateRealSectorsForUnit(
+    unitId: string,
+    updater: Sector[] | ((prev: Sector[]) => Sector[])
+  ) {
+    const unit = realUnits.find((u) => u.id === unitId) || realUnits[0];
+    setRealSectorsByUnit((prev) => {
+      const base = prev[unitId] || buildDefaultSectors(unit);
+      const next = typeof updater === 'function' ? updater(base) : updater;
+      return { ...prev, [unitId]: next };
+    });
+  }
+
   function handleSelectUnit(unitId: string) {
-    setSelectedUnitId(unitId);
-    const target = units.find((u) => u.id === unitId);
-    if (target) {
-      setSectors((prev) =>
-        prev.map((s) => ({
-          ...s,
-          unitId: target.id,
-        }))
+    if (dataMode === 'demo') return;
+    setSelectedRealUnitId(unitId);
+    const targetUnit = realUnits.find((u) => u.id === unitId);
+    if (targetUnit) {
+      setRealSectorsByUnit((prev) =>
+        prev[unitId] ? prev : { ...prev, [unitId]: buildDefaultSectors(targetUnit) }
       );
     }
   }
 
   function handleUpdateOperatingHours(unitId: string, hours: UnitOperatingHour[]) {
-    setUnits((prev) =>
+    if (dataMode === 'demo' && demoState && demoState.unit.id === unitId) {
+      setDemoState({
+        ...demoState,
+        unit: { ...demoState.unit, operatingHours: hours, userModified: true },
+      });
+      return;
+    }
+    setRealUnits((prev) =>
       prev.map((u) =>
-        u.id === unitId
-          ? {
-              ...u,
-              operatingHours: hours,
-              userModified: true,
-            }
-          : u
+        u.id === unitId ? { ...u, operatingHours: hours, userModified: true } : u
       )
     );
   }
 
-  function syncSectorsWithImport(
+  function handleUpdateSpecialDates(unitId: string, datesList: UnitSpecialDate[]) {
+    if (dataMode === 'demo' && demoState && demoState.unit.id === unitId) {
+      setDemoState({
+        ...demoState,
+        unit: { ...demoState.unit, specialDates: datesList, userModified: true },
+      });
+      return;
+    }
+    setRealUnits((prev) =>
+      prev.map((u) =>
+        u.id === unitId ? { ...u, specialDates: datesList, userModified: true } : u
+      )
+    );
+  }
+
+  function handleChangeSectors(next: Sector[]) {
+    if (dataMode === 'demo' && demoState) {
+      setDemoState({ ...demoState, sectors: next });
+      return;
+    }
+    updateRealSectorsForUnit(selectedRealUnitId, next);
+  }
+
+  function syncRealSectorsWithImport(
     bundle: ImportedWorkbookBundle,
-    employees: ImportedEmployeeRow[],
+    rows: ImportedEmployeeRow[],
     unit: Unit
   ) {
+    const currentUnitSectors = realSectorsByUnit[unit.id] || buildDefaultSectors(unit);
     const sectorMap = new Map<string, Sector>();
-    for (const s of sectors) {
+    for (const s of currentUnitSectors) {
       sectorMap.set(normalizeText(s.name), { ...s, unitId: unit.id });
     }
 
     const open = unit.operatingHours?.find((h) => h.dayType === 'monday')?.openTime || '07:30';
     const close = unit.operatingHours?.find((h) => h.dayType === 'monday')?.closeTime || '22:00';
 
-    for (const row of employees) {
+    for (const row of rows) {
       if (row.status !== 'valid') continue;
       const key = normalizeText(row.sectorName);
       if (!sectorMap.has(key)) {
@@ -205,28 +351,28 @@ export default function App() {
       }
       for (const [key, reqs] of groupedDemands.entries()) {
         const existing = sectorMap.get(key);
-        if (existing) {
-          existing.requirements = reqs;
-        }
+        if (existing) existing.requirements = reqs;
       }
     }
 
-    setSectors(Array.from(sectorMap.values()));
+    updateRealSectorsForUnit(unit.id, Array.from(sectorMap.values()));
   }
 
   function handleWorkbookParsed(
     bundle: ImportedWorkbookBundle,
     sheetName: string,
     mapping: ColumnMapping,
-    employees: ImportedEmployeeRow[]
+    rows: ImportedEmployeeRow[]
   ) {
+    setDataMode('real');
     setWorkbook(bundle);
     setSelectedSheetName(sheetName);
     setColumnMapping(mapping);
-    setImportedEmployees(employees);
+    setImportedRows(rows);
 
-    if (bundle.operatingHoursImported.length > 0 && selectedUnit) {
-      const currentHours = selectedUnit.operatingHours || [];
+    const targetUnit = realUnits.find((u) => u.id === selectedRealUnitId) || realUnits[0];
+    if (bundle.operatingHoursImported.length > 0 && targetUnit) {
+      const currentHours = targetUnit.operatingHours || [];
       const merged = currentHours.map((h) => {
         const imp = bundle.operatingHoursImported.find((oh) => oh.dayType === h.dayType);
         if (!imp) return h;
@@ -239,45 +385,67 @@ export default function App() {
           notes: 'Importado da aba Funcionamento',
         };
       });
-      handleUpdateOperatingHours(selectedUnit.id, merged);
+      handleUpdateOperatingHours(targetUnit.id, merged);
     }
 
-    if (selectedUnit) {
-      syncSectorsWithImport(bundle, employees, selectedUnit);
+    if (targetUnit) {
+      syncRealSectorsWithImport(bundle, rows, targetUnit);
     }
   }
 
   function handleUpdateMappingAndRows(
     sheetName: string,
     mapping: ColumnMapping,
-    employees: ImportedEmployeeRow[]
+    rows: ImportedEmployeeRow[]
   ) {
     setSelectedSheetName(sheetName);
     setColumnMapping(mapping);
-    setImportedEmployees(employees);
-    if (workbook && selectedUnit) {
-      syncSectorsWithImport(workbook, employees, selectedUnit);
+    setImportedRows(rows);
+    const targetUnit = realUnits.find((u) => u.id === selectedRealUnitId) || realUnits[0];
+    if (workbook && targetUnit) {
+      syncRealSectorsWithImport(workbook, rows, targetUnit);
     }
   }
 
-  function handleGenerateScale() {
-    if (!selectedUnit) return;
-    const validRows = importedEmployees.filter((e) => e.status === 'valid');
-    if (validRows.length === 0) return;
+  function handleUpdateSingleImportedRow(rowIndex: number, patch: Partial<ImportedEmployeeRow>) {
+    setImportedRows((prev) => {
+      const updated = prev.map((r) => (r.rowIndex === rowIndex ? { ...r, ...patch } : r));
+      const revalidated: ImportedEmployeeRow[] = [];
+      for (const r of updated) {
+        revalidated.push(validateImportedRow(r, revalidated));
+      }
+      return revalidated;
+    });
+  }
 
-    const dates = enumerateDates(startDate, endDate);
-    if (dates.length === 0) return;
+  function handleDeleteImportedRow(rowIndex: number) {
+    setImportedRows((prev) => {
+      const remaining = prev.filter((r) => r.rowIndex !== rowIndex);
+      const revalidated: ImportedEmployeeRow[] = [];
+      for (const r of remaining) {
+        revalidated.push(validateImportedRow(r, revalidated));
+      }
+      return revalidated;
+    });
+  }
 
-    const sectorByNorm = new Map(sectors.map((s) => [normalizeText(s.name), s]));
-    const usedSectors = new Map<string, Sector>();
+  function handleConfirmImportToRoster(mode: 'replace' | 'append') {
+    setDataMode('real');
+    const targetUnit = realUnits.find((u) => u.id === selectedRealUnitId) || realUnits[0];
+    const validRows = importedRows.filter((r) => r.status === 'valid');
+    if (!targetUnit || validRows.length === 0) return;
 
-    const employeesForSolver: Employee[] = validRows.map((row, idx) => {
+    const unitSectors = realSectorsByUnit[targetUnit.id] || buildDefaultSectors(targetUnit);
+    const sectorMap = new Map(unitSectors.map((s) => [normalizeText(s.name), s]));
+    const newSectors = [...unitSectors];
+
+    const converted: Employee[] = validRows.map((row, idx) => {
       const secKey = normalizeText(row.sectorName);
-      let sec = sectorByNorm.get(secKey);
+      let sec = sectorMap.get(secKey);
       if (!sec) {
         sec = {
           id: `sec-${secKey.replace(/[^a-z0-9]+/g, '-') || idx}`,
-          unitId: selectedUnit.id,
+          unitId: targetUnit.id,
           code: row.sectorName.slice(0, 3).toUpperCase(),
           name: row.sectorName,
           openTime: '07:30',
@@ -287,27 +455,16 @@ export default function App() {
             { dayType: 'weekday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
           ],
         };
-        sectorByNorm.set(secKey, sec);
-      }
-      usedSectors.set(sec.id, sec);
-
-      const restDayNums: number[] = [];
-      for (const rd of row.currentRestDays) {
-        const low = normalizeText(rd);
-        if (low.includes('seg')) restDayNums.push(0);
-        else if (low.includes('ter')) restDayNums.push(1);
-        else if (low.includes('qua')) restDayNums.push(2);
-        else if (low.includes('qui')) restDayNums.push(3);
-        else if (low.includes('sex')) restDayNums.push(4);
-        else if (low.includes('sab')) restDayNums.push(5);
-        else if (low.includes('dom')) restDayNums.push(6);
+        sectorMap.set(secKey, sec);
+        newSectors.push(sec);
       }
 
+      const workedDaily = computeWorkedMinutes(row.habitualStart, row.habitualEnd, row.breakMinutes);
       return {
-        id: `emp-${row.registrationCode}-${idx}`,
+        id: `emp-imp-${row.registrationCode}-${Date.now()}-${idx}`,
         organizationId: 'zaffari-local',
-        unitId: selectedUnit.id,
-        unitName: selectedUnit.name,
+        unitId: targetUnit.id,
+        unitName: targetUnit.name,
         sectorId: sec.id,
         sectorName: sec.name,
         registrationCode: row.registrationCode,
@@ -316,14 +473,18 @@ export default function App() {
         jobFunction: row.roleTitle,
         contractType: 'CLT',
         weeklyHoursLimit: row.weeklyHoursLimit,
-        dailyHoursLimit: laborConfig.maxDailyHours,
+        dailyHoursLimit: workedDaily <= 360 ? 6 : laborConfig.maxDailyHours,
         hasCompensationAgreement: false,
         habitualStart: row.habitualStart,
         habitualEnd: row.habitualEnd,
         breakMinutes: row.breakMinutes,
         currentRegime: '6x1',
         currentRestDays: row.currentRestDays,
-        preferredRestDays: restDayNums,
+        preferredRestDays: restLabelsToNums(row.currentRestDays),
+        workingDays: [0, 1, 2, 3, 4, 5],
+        unavailableDates: [],
+        shiftRestriction: 'none',
+        notes: row.notes,
         restrictions: [],
         skills: [],
         isDemo: false,
@@ -331,47 +492,200 @@ export default function App() {
       };
     });
 
-    const scenarioId = `run-${Date.now()}`;
+    updateRealSectorsForUnit(targetUnit.id, newSectors);
+    setRealEmployees((prev) => (mode === 'replace' ? converted : [...prev, ...converted]));
+  }
+
+  function executeOptimizerRun(params: {
+    mode: 'real' | 'demo';
+    unit: Unit;
+    sectors: Sector[];
+    employees: Employee[];
+    start: string;
+    end: string;
+    sourceLabel: string;
+    importedSnapshot?: ImportedEmployeeRow[];
+  }) {
+    const dates = enumerateDates(params.start, params.end);
+    const activeEmps = params.employees.filter((e) => e.active);
+    const scenarioId = `run-${params.mode}-${Date.now()}`;
+
+    const usedSectorIds = new Set(activeEmps.map((e) => e.sectorId));
+    const relevantSectors = params.sectors.filter(
+      (s) => usedSectorIds.has(s.id) || s.requirements.some((r) => r.minStaff > 0)
+    );
+
+    const isCeilingMode =
+      laborConfig.transitionPhase === 'auto_normative' ||
+      laborConfig.transitionPhase === 'base_44' ||
+      laborConfig.transitionPhase === 'phase1_42' ||
+      laborConfig.transitionPhase === 'phase2_40';
+
+    const journeyCheck = evaluateJourneyConsistency({
+      maxWeeklyHours: laborConfig.maxWeeklyHours,
+      maxDailyHours: laborConfig.maxDailyHours,
+      weeklyRestDaysRequired: laborConfig.weeklyRestDaysRequired,
+      isCeilingMode,
+    });
+
+    // Check continuity from an immediately preceding session run for the same unit & mode
+    const firstDate = dates[0];
+    let previousPeriodLastRestByEmployee: Record<string, boolean> | undefined;
+    if (firstDate) {
+      const prevEndMs = Date.parse(firstDate + 'T12:00:00Z') - 86400000;
+      const prevEndIso = Number.isNaN(prevEndMs) ? '' : new Date(prevEndMs).toISOString().slice(0, 10);
+      const priorRun = prevEndIso
+        ? history.find(
+            (h) =>
+              h.unitId === params.unit.id &&
+              h.dataMode === params.mode &&
+              h.endDate === prevEndIso
+          )
+        : undefined;
+      if (priorRun) {
+        previousPeriodLastRestByEmployee = Object.fromEntries(
+          priorRun.result.assignments
+            .filter((a) => a.workDate === prevEndIso)
+            .map((a) => [a.employeeId, isRestAssignmentType(a.assignmentType)])
+        );
+      }
+    }
+
     const input: OptimizerInput = {
-      unitId: selectedUnit.id,
+      unitId: params.unit.id,
       scenarioId,
       dates,
-      sectors: Array.from(usedSectors.values()),
-      employees: employeesForSolver,
-      operatingHours: selectedUnit.operatingHours || [],
+      sectors: relevantSectors.length > 0 ? relevantSectors : params.sectors,
+      employees: activeEmps,
+      operatingHours: params.unit.operatingHours || [],
+      specialDates: params.unit.specialDates || [],
       laborRules: buildActiveLaborRules(laborConfig),
       strategy: laborConfig.strategy,
       sundayRule: laborConfig.sundayRule,
-      preferConsecutiveRest: laborConfig.preferConsecutiveRest,
+      requireMandatoryCoverage: laborConfig.requireMandatoryCoverage,
+      previousPeriodLastRestByEmployee,
+      journeyConsistencyError: !journeyCheck.consistent ? journeyCheck.message : undefined,
     };
 
     const result = runLocal5x2Optimizer(input);
-    const hasMandatory = result.validations.some((v) => v.severity === 'mandatory_violation');
-    const runStatus: ScheduleRunRecord['status'] =
-      result.status === 'infeasible'
-        ? 'infeasible'
-        : hasMandatory
-          ? 'has_violations'
-          : 'completed';
-
     const record: ScheduleRunRecord = {
       id: scenarioId,
       createdAt: new Date().toISOString(),
-      unitId: selectedUnit.id,
-      unitName: selectedUnit.name,
-      importedFileName: workbook?.fileName || 'Planilha importada',
-      startDate: dates[0],
-      endDate: dates[dates.length - 1],
-      employeeCount: employeesForSolver.length,
-      status: runStatus,
+      unitId: params.unit.id,
+      unitName: params.unit.name,
+      dataMode: params.mode,
+      sourceLabel: params.sourceLabel,
+      startDate: dates[0] || params.start,
+      endDate: dates[dates.length - 1] || params.end,
+      employeeCount: activeEmps.length,
+      generationStatus: result.generationStatus,
       input,
       result,
-      importedEmployees: validRows,
+      importedEmployees: params.importedSnapshot,
     };
 
     setHistory((prev) => [record, ...prev]);
-    setActiveRunId(record.id);
+    if (params.mode === 'demo') {
+      setActiveDemoRunId(record.id);
+    } else {
+      setActiveRealRunId(record.id);
+    }
     setActiveTab('results');
+  }
+
+  function handleGenerateScale() {
+    if (!selectedUnit) return;
+    const sourceLabel =
+      workbook?.fileName && realEmployees.some((e) => e.id.startsWith('emp-imp-'))
+        ? workbook.fileName
+        : dataMode === 'demo'
+          ? 'Cenário Demonstrativo Fictício'
+          : 'Cadastro manual em sessão';
+
+    executeOptimizerRun({
+      mode: dataMode,
+      unit: selectedUnit,
+      sectors: activeSectors,
+      employees: activeEmployees,
+      start: activeStartDate,
+      end: activeEndDate,
+      sourceLabel,
+      importedSnapshot: importedRows.length > 0 ? importedRows : undefined,
+    });
+  }
+
+  function handleRunDemoGeneration() {
+    const demo = buildDemoScenarioData();
+    setDemoState(demo);
+    setDataMode('demo');
+    executeOptimizerRun({
+      mode: 'demo',
+      unit: demo.unit,
+      sectors: demo.sectors,
+      employees: demo.employees,
+      start: demo.startDate,
+      end: demo.endDate,
+      sourceLabel: 'Dados de Exemplo (Fictício)',
+    });
+  }
+
+  function handleClearDemo() {
+    setDataMode('real');
+    setDemoState(null);
+    setActiveDemoRunId(null);
+    setHistory((prev) => prev.filter((r) => r.dataMode !== 'demo'));
+  }
+
+  function handleAddEmployee(emp: Employee) {
+    if (dataMode === 'demo' && demoState) {
+      setDemoState({ ...demoState, employees: [...demoState.employees, emp] });
+      return;
+    }
+    setRealEmployees((prev) => [...prev, emp]);
+    // Ensure sector exists in Configurações for the employee's unit
+    const targetUnit = realUnits.find((u) => u.id === emp.unitId) || realUnits[0];
+    updateRealSectorsForUnit(targetUnit.id, (prev) => {
+      if (prev.some((s) => s.id === emp.sectorId)) return prev;
+      return [
+        ...prev,
+        {
+          id: emp.sectorId,
+          unitId: targetUnit.id,
+          code: (emp.sectorName || 'GER').slice(0, 3).toUpperCase(),
+          name: emp.sectorName || 'Geral',
+          openTime: '07:30',
+          closeTime: '22:00',
+          active: true,
+          requirements: [
+            { dayType: 'weekday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
+            { dayType: 'saturday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
+            { dayType: 'sunday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
+          ],
+        },
+      ];
+    });
+  }
+
+  function handleUpdateEmployee(emp: Employee) {
+    if (dataMode === 'demo' && demoState) {
+      setDemoState({
+        ...demoState,
+        employees: demoState.employees.map((e) => (e.id === emp.id ? emp : e)),
+      });
+      return;
+    }
+    setRealEmployees((prev) => prev.map((e) => (e.id === emp.id ? emp : e)));
+  }
+
+  function handleDeleteEmployee(empId: string) {
+    if (dataMode === 'demo' && demoState) {
+      setDemoState({
+        ...demoState,
+        employees: demoState.employees.filter((e) => e.id !== empId),
+      });
+      return;
+    }
+    setRealEmployees((prev) => prev.filter((e) => e.id !== empId));
   }
 
   function handleUpdateAssignment(updated: ScheduleAssignment) {
@@ -383,17 +697,9 @@ export default function App() {
           a.id === updated.id ? updated : a
         );
         const revalidated = finalizeLocalSolution(run.input, nextAssignments);
-        const hasMandatory = revalidated.validations.some(
-          (v) => v.severity === 'mandatory_violation'
-        );
         return {
           ...run,
-          status:
-            revalidated.status === 'infeasible'
-              ? 'infeasible'
-              : hasMandatory
-                ? 'has_violations'
-                : 'completed',
+          generationStatus: revalidated.generationStatus,
           result: revalidated,
         };
       })
@@ -405,66 +711,113 @@ export default function App() {
       activeTab={activeTab}
       onSelectTab={setActiveTab}
       selectedUnitName={selectedUnit?.name || 'Zaffari 5x2'}
+      employeeCount={activeEmployees.length}
+      dataMode={dataMode}
       hasActiveResult={Boolean(activeRun)}
-      historyCount={history.length}
+      theme={theme}
+      onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
     >
       {activeTab === 'generate' && (
         <GeneratePage
-          units={units}
+          units={activeUnits}
           selectedUnitId={selectedUnit.id}
           onSelectUnit={handleSelectUnit}
-          startDate={startDate}
-          endDate={endDate}
+          startDate={activeStartDate}
+          endDate={activeEndDate}
           onChangeDates={(s, e) => {
-            setStartDate(s);
-            setEndDate(e);
+            if (dataMode === 'demo' && demoState) {
+              setDemoState({ ...demoState, startDate: s, endDate: e });
+            } else {
+              setStartDate(s);
+              setEndDate(e);
+            }
           }}
           laborConfig={laborConfig}
           onChangeLaborConfig={setLaborConfig}
+          activeEmployees={activeEmployees}
+          dataMode={dataMode}
           workbook={workbook}
           selectedSheetName={selectedSheetName}
           columnMapping={columnMapping}
-          importedEmployees={importedEmployees}
+          importedRows={importedRows}
           onWorkbookParsed={handleWorkbookParsed}
           onUpdateMappingAndRows={handleUpdateMappingAndRows}
+          onUpdateSingleImportedRow={handleUpdateSingleImportedRow}
+          onDeleteImportedRow={handleDeleteImportedRow}
+          onConfirmImportToRoster={handleConfirmImportToRoster}
+          onRunDemoGeneration={handleRunDemoGeneration}
+          onClearDemo={handleClearDemo}
           onGenerateScale={handleGenerateScale}
           onOpenConfig={() => setActiveTab('config')}
+          onOpenEmployees={() => setActiveTab('employees')}
+          onOpenHelp={openHelp}
+        />
+      )}
+
+      {activeTab === 'employees' && (
+        <EmployeesPage
+          employees={activeEmployees}
+          units={activeUnits}
+          sectors={activeSectors}
+          defaultUnitId={selectedUnit.id}
+          dataMode={dataMode}
+          onAddEmployee={handleAddEmployee}
+          onUpdateEmployee={handleUpdateEmployee}
+          onDeleteEmployee={handleDeleteEmployee}
+          onGoToGenerate={() => setActiveTab('generate')}
+          onOpenHelp={openHelp}
         />
       )}
 
       {activeTab === 'config' && selectedUnit && (
         <ConfigPage
+          units={activeUnits}
           unit={selectedUnit}
+          onSelectUnit={handleSelectUnit}
           onUpdateOperatingHours={handleUpdateOperatingHours}
+          onUpdateSpecialDates={handleUpdateSpecialDates}
           laborConfig={laborConfig}
           onChangeLaborConfig={setLaborConfig}
-          sectors={sectors}
-          onChangeSectors={setSectors}
+          sectors={activeSectors}
+          onChangeSectors={handleChangeSectors}
           onBackToGenerate={() => setActiveTab('generate')}
+          onOpenHelp={openHelp}
         />
       )}
 
       {activeTab === 'results' && (
         <ResultsPage
           run={activeRun}
-          onUpdateAssignment={handleUpdateAssignment}
-          onBackToGenerate={() => setActiveTab('generate')}
-        />
-      )}
-
-      {activeTab === 'history' && (
-        <HistoryPage
           history={history}
           activeRunId={activeRunId}
+          onUpdateAssignment={handleUpdateAssignment}
           onOpenRun={(id) => {
-            setActiveRunId(id);
-            setActiveTab('results');
+            const target = history.find((r) => r.id === id);
+            if (!target) return;
+            if (target.dataMode === 'demo') {
+              setDataMode('demo');
+              setActiveDemoRunId(id);
+            } else {
+              setDataMode('real');
+              setActiveRealRunId(id);
+            }
           }}
           onDeleteRun={(id) => {
             setHistory((prev) => prev.filter((item) => item.id !== id));
-            if (activeRunId === id) setActiveRunId(null);
+            if (activeRealRunId === id) setActiveRealRunId(null);
+            if (activeDemoRunId === id) setActiveDemoRunId(null);
           }}
+          onClearDemo={handleClearDemo}
           onBackToGenerate={() => setActiveTab('generate')}
+          onOpenHelp={openHelp}
+        />
+      )}
+
+      {activeTab === 'help' && (
+        <HelpPage
+          selectedModuleId={helpModuleId}
+          onSelectModuleId={setHelpModuleId}
+          onNavigateTab={setActiveTab}
         />
       )}
     </Layout>

@@ -27,7 +27,22 @@ export function createApp() {
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
-  // Initialize DB & idempotent seeds (47 Zaffari units + DEMO org)
+  const legacyDbEnabled = process.env.ENABLE_LEGACY_DB === 'true';
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      mode: legacyDbEnabled ? 'legacy-db' : 'browser-local',
+      sqliteActive: legacyDbEnabled,
+      supabaseActive: false,
+    });
+  });
+
+  if (!legacyDbEnabled) {
+    return app;
+  }
+
+  // Legacy backend routes (preserved for future reactivation via ENABLE_LEGACY_DB=true)
   getDb();
   runInitialSeeds();
 
@@ -347,7 +362,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SmartShift server running on http://0.0.0.0:${PORT}`);
+    console.log(`Zaffari 5x2 server running on http://0.0.0.0:${PORT} (browser-local mode)`);
   });
 }
 

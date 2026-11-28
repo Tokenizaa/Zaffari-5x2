@@ -147,6 +147,11 @@ export interface Employee {
   currentRegime: string;
   currentRestDays: string[];
   preferredRestDays: number[]; // 0=Seg..6=Dom
+  workingDays?: number[]; // 0=Seg..6=Dom atualmente trabalhados
+  unavailableDates?: string[]; // YYYY-MM-DD indisponibilidade justificada
+  shiftRestriction?: 'none' | 'morning_only' | 'afternoon_only' | 'no_sundays' | 'custom_max_end';
+  maxEndTime?: string | null;
+  notes?: string;
   restrictions: string[];
   skills: string[];
   admissionDate?: string | null;
@@ -159,6 +164,7 @@ export interface LaborRuleVersion {
   organizationId: string;
   ruleCode: string;
   title: string;
+  description?: string;
   normativeSource: string;
   articleRef: string;
   effectiveFrom: string;
@@ -167,6 +173,8 @@ export interface LaborRuleVersion {
   maxDailyMinutes: number;
   maxWeeklyMinutes: number;
   minInterShiftRestMinutes: number;
+  minBreakMinutesForOver6h?: number;
+  maxConsecutiveWorkDays?: number;
   weeklyRestDaysRequired: number;
   sundayRule: '1_in_3' | 'alternate' | 'none';
   requiresCompensationInstrumentOver8h: boolean;
@@ -240,6 +248,36 @@ export interface CoverageSlotMetric {
   idealRequired: number;
   deficit: number;
   surplus: number;
+  status?: 'Atendido' | 'Déficit';
+}
+
+export type GenerationStatus =
+  | 'valid'
+  | 'valid_with_caveats'
+  | 'infeasible'
+  | 'insufficient_data'
+  | 'error';
+
+export interface ExplainabilityReport {
+  allocatedEmployees: number;
+  totalWorkDays: number;
+  totalRestDays: number;
+  respectedJourneysSummary: string;
+  hardConstraintsChecked: string[];
+  softCriteriaApplied: string[];
+  problemsFound: string[];
+  coverageGaps: Array<{
+    sectorName: string;
+    workDate: string;
+    slot: string;
+    required: number;
+    allocated: number;
+    deficit: number;
+  }>;
+  selectionCriteria: string;
+  isPendingLegalValidation: boolean;
+  nonConsecutiveRestEnforced?: boolean;
+  normativeTransitions?: string[];
 }
 
 export interface ScenarioMetrics {
@@ -254,6 +292,9 @@ export interface ScenarioMetrics {
   mandatoryViolationsCount: number;
   warningsCount: number;
   pendingLegalCount: number;
+  restDaysDistributedCount?: number;
+  sundaysWorkedCount?: number;
+  unmetPreferencesCount?: number;
 }
 
 export interface InfeasibilityReport {

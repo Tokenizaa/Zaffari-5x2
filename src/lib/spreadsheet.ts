@@ -9,7 +9,7 @@ import type {
   Sector,
   UnitOperatingHour,
 } from '../types/smartshift';
-import { computeWorkedMinutes } from '../engine/laborEngine';
+import { computeWorkedMinutes, parseTimeToMinutes } from '../engine/laborEngine';
 
 export interface ImportedEmployeeRow {
   rowIndex: number;
@@ -24,9 +24,16 @@ export interface ImportedEmployeeRow {
   breakStart: string;
   breakEnd: string;
   breakMinutes: number;
+  breakAutoEstimated: boolean;
   currentRestDays: string[];
   notes: string;
-  status: 'valid' | 'duplicate' | 'invalid_time' | 'missing_field';
+  status:
+    | 'valid'
+    | 'duplicate'
+    | 'invalid_time'
+    | 'missing_field'
+    | 'incomplete_break'
+    | 'invalid_rest_day';
   reason?: string;
 }
 
@@ -90,7 +97,7 @@ export function normalizeTime(val: unknown): string | null {
     return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
   }
   const s = String(raw).trim();
-  const m = /^(\d{1,2}):(\d{2})/.exec(s);
+  const m = /^(\d{1,2}):(\d{2})$/.exec(s);
   if (!m) return null;
   const h = Number(m[1]);
   const min = Number(m[2]);
@@ -109,6 +116,18 @@ export function mapPtDayToDayType(val: string): DayType | null {
   if (low.includes('dom')) return 'sunday';
   if (low.includes('fer')) return 'holiday';
   return null;
+}
+
+const VALID_WEEKDAY_TOKENS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'];
+
+export function isValidPortugueseWeekdayToken(token: string): boolean {
+  const norm = token
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  if (!norm) return true;
+  return VALID_WEEKDAY_TOKENS.some((t) => norm.startsWith(t));
 }
 
 export function parseCsvText(text: string): Record<string, unknown>[] {
@@ -156,7 +175,6 @@ export async function buildStandardTemplateBuffer(): Promise<ArrayBuffer> {
   wb.creator = 'Zaffari 5x2';
   wb.created = new Date();
 
-  // ABA 1 — FUNCIONÁRIOS
   const wsEmp = wb.addWorksheet('Funcionarios');
   const empHeaders = [
     'Matricula',
@@ -198,7 +216,6 @@ export async function buildStandardTemplateBuffer(): Promise<ArrayBuffer> {
   sampleEmployees.forEach((r) => wsEmp.addRow(r));
   wsEmp.columns.forEach((col) => (col.width = 18));
 
-  // ABA 2 — FUNCIONAMENTO
   const wsHours = wb.addWorksheet('Funcionamento');
   const h2 = wsHours.addRow(['Unidade', 'Dia_Semana', 'Abertura', 'Fechamento', 'Aberto', 'Observacoes']);
   h2.eachCell((c) => {
@@ -216,7 +233,6 @@ export async function buildStandardTemplateBuffer(): Promise<ArrayBuffer> {
   ].forEach((r) => wsHours.addRow(r));
   wsHours.columns.forEach((col) => (col.width = 22));
 
-  // ABA 3 — DEMANDA
   const wsDem = wb.addWorksheet('Demanda');
   const h3 = wsDem.addRow([
     'Unidade',
@@ -240,7 +256,6 @@ export async function buildStandardTemplateBuffer(): Promise<ArrayBuffer> {
   ].forEach((r) => wsDem.addRow(r));
   wsDem.columns.forEach((col) => (col.width = 22));
 
-  // ABA 4 — INSTRUÇÕES
   const wsInst = wb.addWorksheet('Instrucoes');
   wsInst.addRow(['Zaffari 5x2 — Instruções de Preenchimento do Modelo Padrão']).font = { bold: true, size: 12 };
   wsInst.addRow(['1. Aba Funcionarios: informe Matricula, Nome, Setor, Entrada_Atual e Saida_Atual (formato HH:MM).']);
@@ -264,9 +279,18 @@ export async function parseWorkbookArrayBuffer(
   buffer: ArrayBuffer,
   fileName: string
 ): Promise<ImportedWorkbookBundle> {
-  if (fileName.toLowerCase().endsWith('.csv')) {
+  if (!buffer || buffer.byteLength === 0) {
+    throw new Error('O arquivo selecionado está vazio (0 bytes).');
+  }
+
+  const lower = fileName.toLowerCase();
+
+  if (lower.endsWith('.csv')) {
     const text = new TextDecoder('utf-8').decode(buffer);
     const rows = parseCsvText(text);
+    if (rows.length === 0) {
+      throw new Error('O arquivo CSV está vazio ou contém apenas o cabeçalho sem linhas de dados.');
+    }
     return {
       fileName,
       sheetNames: ['CSV'],
@@ -276,18 +300,23 @@ export async function parseWorkbookArrayBuffer(
     };
   }
 
-  if (fileName.toLowerCase().endsWith('.xls')) {
-    // Check OLE2 magic bytes (D0 CF 11 E0) vs OOXML zip (PK)
+  if (lower.endsWith('.xls')) {
     const sig = new Uint8Array(buffer.slice(0, 4));
     if (sig[0] === 0xd0 && sig[1] === 0xcf && sig[2] === 0x11 && sig[3] === 0xe0) {
       throw new Error(
-        'Arquivo .xls legado (formato binário antigo). Salve a planilha como .xlsx ou .csv no Excel antes de importar.'
+        'Arquivo .xls legado (formato binário antigo) não é suportado diretamente. Salve a planilha como .xlsx ou .csv no Excel antes de importar.'
       );
     }
   }
 
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer);
+  try {
+    await wb.xlsx.load(buffer);
+  } catch {
+    throw new Error(
+      'Não foi possível ler o arquivo Excel (.xlsx corrompido ou formato incompatível). Verifique se o arquivo abre normalmente e salve como .xlsx.'
+    );
+  }
 
   const sheets: Record<string, Record<string, unknown>[]> = {};
   const sheetNames: string[] = [];
@@ -313,7 +342,10 @@ export async function parseWorkbookArrayBuffer(
     sheets[ws.name] = rows;
   });
 
-  // Extract Funcionamento & Demanda tabs if present
+  if (sheetNames.length === 0 || Object.values(sheets).every((arr) => arr.length === 0)) {
+    throw new Error('A planilha .xlsx não contém nenhuma aba com registros de dados.');
+  }
+
   const hoursSheetKey = sheetNames.find((s) => s.toLowerCase().includes('funcionamento'));
   const operatingHoursImported: ImportedWorkbookBundle['operatingHoursImported'] = [];
   if (hoursSheetKey) {
@@ -397,8 +429,8 @@ export function detectEmployeesSheetName(sheetNames: string[]): string {
 }
 
 export function autoDetectColumnMapping(headers: string[]): ColumnMapping {
-  const findCol = (candidates: string[]) => {
-    for (const cand of candidates) {
+  const findCol = (candidates: string[], exactOnly: string[] = []) => {
+    for (const cand of [...candidates, ...exactOnly]) {
       const found = headers.find((h) => normKey(h) === cand);
       if (found) return found;
     }
@@ -410,7 +442,7 @@ export function autoDetectColumnMapping(headers: string[]): ColumnMapping {
   };
 
   return {
-    registrationCode: findCol(['matricula', 'registro', 'codigo', 'cod', 'id']),
+    registrationCode: findCol(['matricula', 'registro', 'codigo'], ['cod', 'id', 'idfuncionario']),
     fullName: findCol(['nome', 'funcionario', 'colaborador', 'empregado']),
     unitName: findCol(['unidade', 'loja', 'filial']),
     sectorName: findCol(['setor', 'departamento', 'area', 'secao']),
@@ -425,36 +457,196 @@ export function autoDetectColumnMapping(headers: string[]): ColumnMapping {
   };
 }
 
+export interface ImportSummaryStats {
+  totalIdentified: number;
+  validCount: number;
+  invalidCount: number;
+  duplicateCount: number;
+  missingFieldCount: number;
+  incompleteBreakCount: number;
+  invalidRestDayCount: number;
+  sectorsDetected: string[];
+  unitsDetected: string[];
+  pendingItems: string[];
+}
+
+export function computeImportSummary(
+  rows: ImportedEmployeeRow[],
+  bundle: ImportedWorkbookBundle | null
+): ImportSummaryStats {
+  const validRows = rows.filter((r) => r.status === 'valid');
+  const invalidRows = rows.filter((r) => r.status !== 'valid');
+  const duplicateCount = rows.filter((r) => r.status === 'duplicate').length;
+  const missingFieldCount = rows.filter((r) => r.status === 'missing_field').length;
+  const incompleteBreakCount = rows.filter((r) => r.status === 'incomplete_break').length;
+  const invalidRestDayCount = rows.filter((r) => r.status === 'invalid_rest_day').length;
+  const sectorsDetected = Array.from(new Set(validRows.map((r) => r.sectorName).filter(Boolean)));
+  const unitsDetected = Array.from(new Set(rows.map((r) => r.unitName).filter(Boolean)));
+
+  const pendingItems: string[] = [];
+  if (invalidRows.length > 0) {
+    pendingItems.push(
+      `${invalidRows.length} registro(s) com inconsistências aguardando correção inline antes da confirmação.`
+    );
+  }
+  const autoBreakCount = validRows.filter((r) => r.breakAutoEstimated).length;
+  if (autoBreakCount > 0) {
+    pendingItems.push(
+      `${autoBreakCount} registro(s) sem colunas de intervalo receberam duração legal padrão (60min >6h, 15min 4h–6h).`
+    );
+  }
+  if (bundle && bundle.operatingHoursImported.length === 0) {
+    pendingItems.push('Horários comerciais da loja usarão o cadastro da unidade selecionada.');
+  }
+  if (bundle && bundle.demandsImported.length === 0) {
+    pendingItems.push('Demanda operacional por faixa horária usará os parâmetros configurados na aba Configurações.');
+  }
+
+  return {
+    totalIdentified: rows.length,
+    validCount: validRows.length,
+    invalidCount: invalidRows.length,
+    duplicateCount,
+    missingFieldCount,
+    incompleteBreakCount,
+    invalidRestDayCount,
+    sectorsDetected,
+    unitsDetected,
+    pendingItems,
+  };
+}
+
+export function validateImportedRow(
+  row: ImportedEmployeeRow,
+  allRows: ImportedEmployeeRow[]
+): ImportedEmployeeRow {
+  const fullName = row.fullName.trim();
+  const hStart = normalizeTime(row.habitualStart) || '';
+  const hEnd = normalizeTime(row.habitualEnd) || '';
+  const bStartRaw = row.breakStart.trim();
+  const bEndRaw = row.breakEnd.trim();
+  const bStartNorm = bStartRaw ? normalizeTime(bStartRaw) : '';
+  const bEndNorm = bEndRaw ? normalizeTime(bEndRaw) : '';
+
+  let breakMinutes = row.breakMinutes;
+  let breakAutoEstimated = row.breakAutoEstimated;
+  if (bStartNorm && bEndNorm) {
+    const diff = computeWorkedMinutes(bStartNorm, bEndNorm, 0);
+    if (diff > 0 && diff <= 180) {
+      breakMinutes = diff;
+      breakAutoEstimated = false;
+    }
+  } else if (!bStartRaw && !bEndRaw && hStart && hEnd) {
+    const gross = computeWorkedMinutes(hStart, hEnd, 0);
+    breakMinutes = gross > 360 ? 60 : gross > 240 ? 15 : 0;
+    breakAutoEstimated = true;
+  }
+
+  let status: ImportedEmployeeRow['status'] = 'valid';
+  let reason: string | undefined;
+
+  const badRestToken = row.currentRestDays.find((d) => !isValidPortugueseWeekdayToken(d));
+
+  if (!fullName) {
+    status = 'missing_field';
+    reason = 'Nome do colaborador ausente.';
+  } else if (!row.sectorName.trim()) {
+    status = 'missing_field';
+    reason = 'Setor de atuação ausente.';
+  } else if (!hStart || !hEnd || parseTimeToMinutes(hStart) === null || parseTimeToMinutes(hEnd) === null) {
+    status = 'invalid_time';
+    reason = 'Horário de entrada ou saída inválido ou ausente (use HH:MM).';
+  } else if ((bStartRaw && !bStartNorm) || (bEndRaw && !bEndNorm) || (Boolean(bStartRaw) !== Boolean(bEndRaw))) {
+    status = 'incomplete_break';
+    reason = 'Intervalo incompleto ou inválido: informe início e fim válidos (HH:MM) ou deixe ambos vazios.';
+  } else if (bStartNorm && bEndNorm && (computeWorkedMinutes(bStartNorm, bEndNorm, 0) <= 0 || computeWorkedMinutes(bStartNorm, bEndNorm, 0) > 180)) {
+    status = 'incomplete_break';
+    reason = 'Duração do intervalo fora do intervalo válido (1min a 180min).';
+  } else if (badRestToken) {
+    status = 'invalid_rest_day';
+    reason = `Dia de folga "${badRestToken}" não reconhecido (use Seg, Ter, Qua, Qui, Sex, Sab ou Dom).`;
+  } else {
+    const regClean = row.registrationCode.trim();
+    const isTmp = regClean.startsWith('TMP-');
+    const dup = allRows.some((other) => {
+      if (other.rowIndex >= row.rowIndex || other.status !== 'valid') return false;
+      if (!isTmp && other.registrationCode.trim().toLowerCase() === regClean.toLowerCase()) {
+        return other.fullName.trim().toLowerCase() === fullName.toLowerCase();
+      }
+      return (
+        other.fullName.trim().toLowerCase() === fullName.toLowerCase() &&
+        other.sectorName.trim().toLowerCase() === row.sectorName.trim().toLowerCase()
+      );
+    });
+    if (dup) {
+      status = 'duplicate';
+      reason = `Colaborador duplicado (${row.registrationCode} — ${fullName}).`;
+    }
+  }
+
+  return {
+    ...row,
+    habitualStart: hStart || row.habitualStart,
+    habitualEnd: hEnd || row.habitualEnd,
+    breakStart: bStartNorm || bStartRaw,
+    breakEnd: bEndNorm || bEndRaw,
+    breakMinutes,
+    breakAutoEstimated,
+    status,
+    reason,
+  };
+}
+
+const WEEKDAY_COL_KEYS: Array<{ keys: string[]; label: string }> = [
+  { keys: ['segunda', 'seg'], label: 'Seg' },
+  { keys: ['terca', 'ter'], label: 'Ter' },
+  { keys: ['quarta', 'qua'], label: 'Qua' },
+  { keys: ['quinta', 'qui'], label: 'Qui' },
+  { keys: ['sexta', 'sex'], label: 'Sex' },
+  { keys: ['sabado', 'sab'], label: 'Sab' },
+  { keys: ['domingo', 'dom'], label: 'Dom' },
+];
+
+function extractRestDaysFromDayColumns(row: Record<string, unknown>): string[] {
+  const found: string[] = [];
+  for (const [colName, val] of Object.entries(row)) {
+    const nCol = normKey(colName);
+    const matchDay = WEEKDAY_COL_KEYS.find((d) => d.keys.includes(nCol));
+    if (!matchDay) continue;
+    const low = String(val ?? '').toLowerCase().trim();
+    if (low.includes('folga') || low === 'dsr' || low === 'off' || low.includes('descanso')) {
+      found.push(matchDay.label);
+    }
+  }
+  return found;
+}
+
 export function extractEmployeesFromRows(
   rows: Record<string, unknown>[],
   mapping: ColumnMapping,
   fallbackUnitName: string
 ): ImportedEmployeeRow[] {
-  const seenKeys = new Set<string>();
-
-  return rows.map((row, idx) => {
+  const initialRows: ImportedEmployeeRow[] = rows.map((row, idx) => {
     const get = (col: string) => (col ? String(row[col] ?? '').trim() : '');
 
-    const registrationCode = get(mapping.registrationCode) || String(idx + 1).padStart(3, '0');
+    const rawReg = get(mapping.registrationCode);
+    const registrationCode = rawReg || `TMP-${String(idx + 1).padStart(3, '0')}`;
     const fullName = get(mapping.fullName);
     const unitName = get(mapping.unitName) || fallbackUnitName;
-    const sectorName = get(mapping.sectorName) || 'Geral';
+    const sectorName = get(mapping.sectorName) || '';
     const roleTitle = get(mapping.roleTitle) || 'Operador';
     const weeklyRaw = Number(get(mapping.weeklyHoursLimit).replace(',', '.'));
-    const weeklyHoursLimit = Number.isFinite(weeklyRaw) && weeklyRaw > 0 ? weeklyRaw : 42;
+    const weeklyHoursLimit = Number.isFinite(weeklyRaw) && weeklyRaw > 0 ? weeklyRaw : 40;
 
     const rawStart = mapping.habitualStart ? row[mapping.habitualStart] : '';
     const rawEnd = mapping.habitualEnd ? row[mapping.habitualEnd] : '';
-    const habitualStart = normalizeTime(rawStart) || '';
-    const habitualEnd = normalizeTime(rawEnd) || '';
+    const habitualStart = normalizeTime(rawStart) || String(rawStart ?? '').trim();
+    const habitualEnd = normalizeTime(rawEnd) || String(rawEnd ?? '').trim();
 
-    const breakStart = (mapping.breakStart ? normalizeTime(row[mapping.breakStart]) : null) || '';
-    const breakEnd = (mapping.breakEnd ? normalizeTime(row[mapping.breakEnd]) : null) || '';
-    let breakMinutes = 60;
-    if (breakStart && breakEnd) {
-      const diff = computeWorkedMinutes(breakStart, breakEnd, 0);
-      if (diff > 0 && diff <= 180) breakMinutes = diff;
-    }
+    const rawBStart = mapping.breakStart ? row[mapping.breakStart] : '';
+    const rawBEnd = mapping.breakEnd ? row[mapping.breakEnd] : '';
+    const breakStart = normalizeTime(rawBStart) || String(rawBStart ?? '').trim();
+    const breakEnd = normalizeTime(rawBEnd) || String(rawBEnd ?? '').trim();
 
     const restRaw = get(mapping.currentRestDays);
     const currentRestDays = restRaw
@@ -462,50 +654,38 @@ export function extractEmployeesFromRows(
           .split(/[,;/|]+/)
           .map((s) => s.trim())
           .filter(Boolean)
-      : [];
+      : extractRestDaysFromDayColumns(row);
 
     const notes = get(mapping.notes);
-
-    let status: ImportedEmployeeRow['status'] = 'valid';
-    let reason: string | undefined;
-
-    if (!fullName) {
-      status = 'missing_field';
-      reason = 'Nome do colaborador ausente.';
-    } else if (!habitualStart || !habitualEnd) {
-      status = 'invalid_time';
-      reason = 'Horário de entrada ou saída inválido (use HH:MM).';
-    } else {
-      const dedupKey = `${registrationCode.toLowerCase()}::${fullName.toLowerCase()}`;
-      if (seenKeys.has(dedupKey)) {
-        status = 'duplicate';
-        reason = `Registro duplicado (${registrationCode} — ${fullName}).`;
-      }
-      seenKeys.add(dedupKey);
-    }
 
     return {
       rowIndex: idx + 2,
       registrationCode,
       fullName,
       unitName,
-      sectorName,
+      sectorName: sectorName || (mapping.sectorName ? '' : 'Geral'),
       roleTitle,
       weeklyHoursLimit,
       habitualStart,
       habitualEnd,
       breakStart,
       breakEnd,
-      breakMinutes,
+      breakMinutes: 60,
+      breakAutoEstimated: false,
       currentRestDays,
       notes,
-      status,
-      reason,
+      status: 'valid',
     };
   });
+
+  const validated: ImportedEmployeeRow[] = [];
+  for (const r of initialRows) {
+    validated.push(validateImportedRow(r, validated));
+  }
+  return validated;
 }
 
-export async function buildScheduleExcelBuffer(params: {
+export interface ExportScheduleParams {
   unitName: string;
   periodLabel: string;
   dates: string[];
@@ -514,15 +694,29 @@ export async function buildScheduleExcelBuffer(params: {
   validations: ScheduleValidation[];
   sectors: Sector[];
   operatingHours: UnitOperatingHour[];
-}): Promise<ArrayBuffer> {
+  isDemo?: boolean;
+  generationStatusLabel?: string;
+  ruleSummary?: string;
+  strategyLabel?: string;
+  infeasibilityReasons?: string[];
+}
+
+export async function buildScheduleExcelBuffer(params: ExportScheduleParams): Promise<ArrayBuffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Zaffari 5x2';
   wb.created = new Date();
 
-  // Sheet 1: Escala 5x2 (Funcionário x Dia)
-  const wsGrid = wb.addWorksheet('Escala_5x2');
-  wsGrid.addRow([`Zaffari 5x2 — Escala Otimizada (${params.unitName})`]).font = { bold: true, size: 13 };
-  wsGrid.addRow([`Período: ${params.periodLabel} · Gerado em: ${new Date().toLocaleString('pt-BR')}`]).font = {
+  const demoTag = params.isDemo ? ' [MODO DE DEMONSTRAÇÃO — DADOS FICTÍCIOS]' : '';
+
+  // Aba 1: Escala
+  const wsGrid = wb.addWorksheet('Escala');
+  wsGrid.addRow([`Zaffari 5x2 — Escala Gerada (${params.unitName})${demoTag}`]).font = {
+    bold: true,
+    size: 13,
+  };
+  wsGrid.addRow([
+    `Período: ${params.periodLabel} · Situação: ${params.generationStatusLabel || 'Gerada'} · Emissão: ${new Date().toLocaleString('pt-BR')}`,
+  ]).font = {
     size: 10,
     color: { argb: 'FF475569' },
   };
@@ -530,7 +724,7 @@ export async function buildScheduleExcelBuffer(params: {
 
   const dayHeaders = params.dates.map((d) => {
     const label = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][new Date(d + 'T12:00:00Z').getUTCDay()];
-    return `${label} ${d.slice(5)}`;
+    return `${label} ${d.slice(8)}/${d.slice(5, 7)}`;
   });
   const headerRow = wsGrid.addRow(['Matrícula', 'Funcionário', 'Setor', 'Horas Totais', ...dayHeaders]);
   headerRow.eachCell((c) => {
@@ -538,7 +732,10 @@ export async function buildScheduleExcelBuffer(params: {
     c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } };
   });
 
-  const byEmp = new Map<string, { reg: string; name: string; sector: string; map: Map<string, ScheduleAssignment> }>();
+  const byEmp = new Map<
+    string,
+    { reg: string; name: string; sector: string; map: Map<string, ScheduleAssignment> }
+  >();
   for (const a of params.assignments) {
     const entry = byEmp.get(a.employeeId) || {
       reg: a.registrationCode || '',
@@ -557,36 +754,74 @@ export async function buildScheduleExcelBuffer(params: {
       if (!a) return '-';
       if (a.assignmentType === 'work') {
         const brk = a.breakStart && a.breakEnd ? ` (Int ${a.breakStart}-${a.breakEnd})` : '';
-        return `${a.shiftStart}-${a.shiftEnd}${brk}`;
+        return `${a.shiftStart}-${a.shiftEnd}${brk}${a.isManualOverride ? ' *' : ''}`;
       }
-      return a.assignmentType === 'rest' ? 'Folga' : a.assignmentType === 'holiday_off' ? 'Feriado' : 'Afast./Férias';
+      return a.assignmentType === 'rest'
+        ? 'Folga'
+        : a.assignmentType === 'holiday_off'
+          ? 'Feriado/Fechada'
+          : 'Indisponível';
     });
     wsGrid.addRow([emp.reg, emp.name, emp.sector, `${(totalMins / 60).toFixed(1)}h`, ...cells]);
   }
-  wsGrid.columns.forEach((col) => (col.width = 18));
+  wsGrid.columns.forEach((col) => (col.width = 20));
 
-  // Sheet 2: Detalhamento de Horários e Intervalos
-  const wsDet = wb.addWorksheet('Detalhamento_Turnos');
-  wsDet.addRow(['Matrícula', 'Funcionário', 'Setor', 'Data', 'Situação', 'Entrada', 'Saída', 'Intervalo Início', 'Intervalo Fim', 'Horas']);
-  for (const a of params.assignments) {
-    wsDet.addRow([
-      a.registrationCode || '',
-      a.employeeName || '',
-      a.sectorName || '',
-      a.workDate,
-      a.assignmentType === 'work' ? 'Trabalho' : 'Folga 5x2',
-      a.shiftStart || '-',
-      a.shiftEnd || '-',
-      a.breakStart || '-',
-      a.breakEnd || '-',
-      (computeWorkedMinutes(a.shiftStart, a.shiftEnd, a.breakMinutes) / 60).toFixed(2),
+  // Aba 2: Funcionarios
+  const wsEmp = wb.addWorksheet('Funcionarios');
+  const hEmp = wsEmp.addRow([
+    'Matrícula',
+    'Funcionário',
+    'Setor',
+    'Dias Trabalhados',
+    'Folgas 5x2',
+    'Domingos Trabalhados',
+    'Horas Totais',
+    'Ajuste Manual',
+  ]);
+  hEmp.eachCell((c) => {
+    c.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } };
+  });
+  for (const emp of byEmp.values()) {
+    const list = Array.from(emp.map.values());
+    const workedDays = list.filter((a) => a.assignmentType === 'work').length;
+    const restDays = list.filter((a) => a.assignmentType === 'rest' || a.assignmentType === 'holiday_off').length;
+    const sunWorked = list.filter(
+      (a) => a.assignmentType === 'work' && new Date(a.workDate + 'T12:00:00Z').getUTCDay() === 0
+    ).length;
+    const totalMins = list.reduce((acc, a) => acc + a.workedMinutes, 0);
+    const hasEdit = list.some((a) => a.isManualOverride);
+    wsEmp.addRow([
+      emp.reg,
+      emp.name,
+      emp.sector,
+      workedDays,
+      restDays,
+      sunWorked,
+      `${(totalMins / 60).toFixed(1)}h`,
+      hasEdit ? 'Sim' : 'Não',
     ]);
   }
-  wsDet.columns.forEach((col) => (col.width = 16));
+  wsEmp.columns.forEach((col) => (col.width = 20));
 
-  // Sheet 3: Cobertura Operacional
-  const wsCov = wb.addWorksheet('Cobertura_Operacional');
-  wsCov.addRow(['Setor', 'Data', 'Dia', 'Faixa', 'Ativos', 'Em Intervalo', 'Mínimo', 'Ideal', 'Déficit', 'Excedente']);
+  // Aba 3: Cobertura
+  const wsCov = wb.addWorksheet('Cobertura');
+  const hCov = wsCov.addRow([
+    'Setor',
+    'Data',
+    'Dia',
+    'Faixa',
+    'Ativos',
+    'Em Intervalo',
+    'Mínimo',
+    'Ideal',
+    'Déficit',
+    'Resultado',
+  ]);
+  hCov.eachCell((c) => {
+    c.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } };
+  });
   for (const c of params.coverage) {
     wsCov.addRow([
       c.sectorName,
@@ -598,36 +833,54 @@ export async function buildScheduleExcelBuffer(params: {
       c.minRequired,
       c.idealRequired,
       c.deficit,
-      c.surplus,
+      c.deficit > 0 ? 'Déficit' : 'Atendido',
     ]);
   }
-  wsCov.columns.forEach((col) => (col.width = 15));
+  wsCov.columns.forEach((col) => (col.width = 16));
 
-  // Sheet 4: Validações Trabalhistas
-  const wsVal = wb.addWorksheet('Validacoes_Trabalhistas');
-  wsVal.addRow(['Severidade', 'Código', 'Funcionário', 'Data', 'Descrição']);
-  if (params.validations.length === 0) {
+  // Aba 4: Validacoes
+  const wsVal = wb.addWorksheet('Validacoes');
+  const hVal = wsVal.addRow(['Severidade', 'Código', 'Funcionário', 'Data', 'Descrição']);
+  hVal.eachCell((c) => {
+    c.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } };
+  });
+  const extraReasons = (params.infeasibilityReasons || []).filter(
+    (msg) => !params.validations.some((v) => v.message === msg)
+  );
+  if (params.validations.length === 0 && extraReasons.length === 0) {
     wsVal.addRow(['OK', 'CONFORME', 'Todos', '-', 'Nenhuma violação trabalhista encontrada.']);
   } else {
     for (const v of params.validations) {
       wsVal.addRow([v.severity, v.ruleCode, v.employeeName || 'Geral', v.workDate || '-', v.message]);
     }
+    for (const msg of extraReasons) {
+      wsVal.addRow(['mandatory_violation', 'CAPACIDADE-5X2', 'Geral', '-', msg]);
+    }
   }
-  wsVal.columns.forEach((col) => (col.width = 28));
+  wsVal.columns.forEach((col) => (col.width = 30));
+
+  // Aba 5: Parametros
+  const wsParam = wb.addWorksheet('Parametros');
+  const hParam = wsParam.addRow(['Parâmetro', 'Valor']);
+  hParam.eachCell((c) => {
+    c.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } };
+  });
+  wsParam.addRow(['Unidade', params.unitName]);
+  wsParam.addRow(['Período', params.periodLabel]);
+  wsParam.addRow(['Modo de dados', params.isDemo ? 'MODO DE DEMONSTRAÇÃO — DADOS FICTÍCIOS' : 'Dados Operacionais (Sessão Local)']);
+  wsParam.addRow(['Situação da escala', params.generationStatusLabel || 'Gerada']);
+  wsParam.addRow(['Estratégia utilizada', params.strategyLabel || '5x2 padrão']);
+  wsParam.addRow(['Regra trabalhista ativa', params.ruleSummary || 'Regime Base CLT / Parâmetros locais']);
+  wsParam.addRow(['Setores configurados', params.sectors.map((s) => s.name).join(', ') || '-']);
+  wsParam.addRow(['Data de exportação', new Date().toLocaleString('pt-BR')]);
+  wsParam.columns.forEach((col) => (col.width = 45));
 
   return await wb.xlsx.writeBuffer();
 }
 
-export async function exportScheduleToExcel(params: {
-  unitName: string;
-  periodLabel: string;
-  dates: string[];
-  assignments: ScheduleAssignment[];
-  coverage: CoverageSlotMetric[];
-  validations: ScheduleValidation[];
-  sectors: Sector[];
-  operatingHours: UnitOperatingHour[];
-}) {
+export async function exportScheduleToExcel(params: ExportScheduleParams) {
   const buf = await buildScheduleExcelBuffer(params);
   triggerBlobDownload(
     new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
@@ -641,6 +894,9 @@ export function buildSchedulePdfDoc(params: {
   dates: string[];
   assignments: ScheduleAssignment[];
   validations: ScheduleValidation[];
+  coverage?: CoverageSlotMetric[];
+  isDemo?: boolean;
+  generationStatusLabel?: string;
 }) {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
 
@@ -661,16 +917,25 @@ export function buildSchedulePdfDoc(params: {
     if (w > 0) doc.addPage();
     const weekDates = params.dates.slice(w * 7, (w + 1) * 7);
 
+    let yCursor = 14;
+    if (params.isDemo) {
+      doc.setFontSize(9);
+      doc.setTextColor(180, 83, 9);
+      doc.text('MODO DE DEMONSTRAÇÃO — DADOS FICTÍCIOS (USO EXCLUSIVO PARA TESTE)', 14, yCursor);
+      yCursor += 6;
+    }
+
     doc.setFontSize(14);
     doc.setTextColor(15, 23, 42);
-    doc.text(`Zaffari 5x2 — Escala de Trabalho (${params.unitName})`, 14, 15);
+    doc.text(`Zaffari 5x2 — Escala de Trabalho (${params.unitName})`, 14, yCursor);
+    yCursor += 6;
 
     doc.setFontSize(9);
     doc.setTextColor(71, 85, 105);
     doc.text(
-      `Período: ${params.periodLabel} | Semana ${w + 1} de ${totalWeeks} | Emissão: ${new Date().toLocaleString('pt-BR')}`,
+      `Período: ${params.periodLabel} | Situação: ${params.generationStatusLabel || 'Gerada'} | Semana ${w + 1} de ${totalWeeks} | Emissão: ${new Date().toLocaleString('pt-BR')}`,
       14,
-      21
+      yCursor
     );
 
     const head = [
@@ -689,19 +954,46 @@ export function buildSchedulePdfDoc(params: {
         const a = emp.map.get(d);
         if (!a) return '-';
         if (a.assignmentType === 'work') {
-          return `${a.shiftStart}-${a.shiftEnd}\nInt ${a.breakStart || '--'}`;
+          const brkStr = a.breakStart && a.breakEnd ? `\nInt ${a.breakStart}-${a.breakEnd}` : '';
+          return `${a.shiftStart}-${a.shiftEnd}${brkStr}${a.isManualOverride ? ' *' : ''}`;
         }
-        return a.assignmentType === 'rest' ? 'Folga' : 'Feriado';
+        return a.assignmentType === 'rest'
+          ? 'Folga'
+          : a.assignmentType === 'holiday_off'
+            ? 'Feriado'
+            : 'Indisp.';
       }),
     ]);
 
     autoTable(doc, {
-      startY: 26,
+      startY: yCursor + 5,
       head: [head],
       body,
-      styles: { fontSize: 7.5, cellPadding: 2 },
+      styles: { fontSize: 7.2, cellPadding: 2 },
       headStyles: { fillColor: [30, 58, 138], textColor: 255, fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [248, 250, 252] },
+    });
+  }
+
+  const deficitRows = (params.coverage || []).filter((c) => c.deficit > 0);
+  if (deficitRows.length > 0) {
+    const finalY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || 140;
+    autoTable(doc, {
+      startY: finalY + 8,
+      head: [['Setor', 'Data', 'Faixa', 'Mínimo', 'Alocado', 'Em Intervalo', 'Déficit']],
+      body: deficitRows
+        .slice(0, 25)
+        .map((c) => [
+          c.sectorName,
+          `${c.dayLabel} ${c.workDate}`,
+          `${c.slotStart}-${c.slotEnd}`,
+          String(c.minRequired),
+          String(c.scheduledActive),
+          String(c.onBreak),
+          `-${c.deficit}`,
+        ]),
+      styles: { fontSize: 7.5 },
+      headStyles: { fillColor: [185, 28, 28], textColor: 255 },
     });
   }
 
@@ -709,8 +1001,8 @@ export function buildSchedulePdfDoc(params: {
     const finalY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || 150;
     autoTable(doc, {
       startY: finalY + 8,
-      head: [['Severidade', 'Regra', 'Observação Trabalhista']],
-      body: params.validations.slice(0, 20).map((v) => [v.severity, v.ruleCode, v.message]),
+      head: [['Severidade', 'Regra', 'Resumo / Observação Trabalhista & Operacional']],
+      body: params.validations.slice(0, 30).map((v) => [v.severity, v.ruleCode, v.message]),
       styles: { fontSize: 7.5 },
       headStyles: { fillColor: [180, 83, 9], textColor: 255 },
     });
@@ -725,6 +1017,9 @@ export function exportScheduleToPdf(params: {
   dates: string[];
   assignments: ScheduleAssignment[];
   validations: ScheduleValidation[];
+  coverage?: CoverageSlotMetric[];
+  isDemo?: boolean;
+  generationStatusLabel?: string;
 }) {
   const doc = buildSchedulePdfDoc(params);
   doc.save(`Zaffari_5x2_Escala_${params.unitName.replace(/[^a-zA-Z0-9]+/g, '_')}.pdf`);

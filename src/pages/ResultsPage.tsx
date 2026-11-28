@@ -7,27 +7,63 @@ import {
   Search,
   AlertTriangle,
   CheckCircle2,
+  Info,
   X,
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
+  Trash2,
+  HelpCircle,
 } from 'lucide-react';
-import type { ScheduleAssignment } from '../types/smartshift';
+import type { GenerationStatus, ScheduleAssignment } from '../types/smartshift';
 import type { ScheduleRunRecord } from '../types/zaffari5x2';
 import { computeWorkedMinutes } from '../engine/laborEngine';
+import { finalizeLocalSolution } from '../engine/optimizerEngine';
 import { exportScheduleToExcel, exportScheduleToPdf } from '../lib/spreadsheet';
 
 interface ResultsPageProps {
   run: ScheduleRunRecord | null;
+  history: ScheduleRunRecord[];
+  activeRunId: string | null;
   onUpdateAssignment: (updatedAssignment: ScheduleAssignment) => void;
+  onOpenRun: (runId: string) => void;
+  onDeleteRun: (runId: string) => void;
+  onClearDemo: () => void;
   onBackToGenerate: () => void;
+  onOpenHelp?: (moduleId: number) => void;
 }
 
-type ResultSubTab = 'grid' | 'compare' | 'coverage' | 'compliance';
+type ResultSubTab = 'grid' | 'coverage' | 'compare' | 'compliance' | 'history';
 
 const DAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
-export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: ResultsPageProps) {
+export function getGenerationStatusLabel(status: GenerationStatus): string {
+  switch (status) {
+    case 'valid':
+      return 'Solução válida';
+    case 'valid_with_caveats':
+      return 'Solução válida com ressalvas';
+    case 'infeasible':
+      return 'Solução inviável';
+    case 'insufficient_data':
+      return 'Dados insuficientes';
+    case 'error':
+      return 'Erro no processamento';
+  }
+}
+
+export function ResultsPage({
+  run,
+  history,
+  activeRunId,
+  onUpdateAssignment,
+  onOpenRun,
+  onDeleteRun,
+  onClearDemo,
+  onBackToGenerate,
+  onOpenHelp,
+}: ResultsPageProps) {
   const [subTab, setSubTab] = useState<ResultSubTab>('grid');
   const [search, setSearch] = useState('');
   const [sectorFilter, setSectorFilter] = useState('all');
@@ -41,6 +77,9 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
   useEffect(() => {
     setWeekIndex(0);
     setEditingCell(null);
+    if (run) {
+      setSubTab((prev) => (prev === 'history' ? 'grid' : prev));
+    }
   }, [run?.id]);
 
   useEffect(() => {
@@ -89,23 +128,83 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
     });
   }, [run, search, sectorFilter]);
 
+  // Live impact preview for manual cell edit BEFORE saving
+  const liveEditPreview = useMemo(() => {
+    if (!run || !editingCell) return null;
+    const candidate: ScheduleAssignment =
+      editingCell.assignmentType !== 'work'
+        ? {
+            ...editingCell,
+            shiftStart: null,
+            shiftEnd: null,
+            breakStart: null,
+            breakEnd: null,
+            breakMinutes: 0,
+            workedMinutes: 0,
+            isManualOverride: true,
+          }
+        : (() => {
+            const hasStart = Boolean(editingCell.breakStart);
+            const hasEnd = Boolean(editingCell.breakEnd);
+            const brkMins =
+              hasStart && hasEnd
+                ? computeWorkedMinutes(editingCell.breakStart, editingCell.breakEnd, 0)
+                : 0;
+            const worked = computeWorkedMinutes(editingCell.shiftStart, editingCell.shiftEnd, brkMins);
+            return {
+              ...editingCell,
+              breakMinutes: brkMins,
+              workedMinutes: worked,
+              isManualOverride: true,
+            };
+          })();
+
+    const nextAssignments = run.result.assignments.map((a) =>
+      a.id === candidate.id ? candidate : a
+    );
+    const reval = finalizeLocalSolution(run.input, nextAssignments);
+    const empMandatory = reval.validations.filter(
+      (v) =>
+        v.severity === 'mandatory_violation' &&
+        (v.employeeId === editingCell.employeeId || !v.employeeId)
+    );
+    return {
+      totalMandatory: reval.metrics.mandatoryViolationsCount,
+      deltaMandatory: reval.metrics.mandatoryViolationsCount - run.result.metrics.mandatoryViolationsCount,
+      totalDeficitSlots: reval.metrics.totalDeficitSlots,
+      deltaDeficit: reval.metrics.totalDeficitSlots - run.result.metrics.totalDeficitSlots,
+      empViolations: empMandatory,
+    };
+  }, [run, editingCell]);
+
   if (!run) {
     return (
-      <div className="bg-white border border-slate-200 rounded-lg p-10 text-center max-w-lg mx-auto my-8">
-        <h2 className="font-display text-lg font-semibold text-slate-900">
-          Nenhuma escala gerada nesta sessão
-        </h2>
-        <p className="text-sm text-slate-600 mt-2">
-          Importe uma planilha na aba Gerar escala e clique em GERAR NOVA ESCALA para conferir a distribuição 5x2.
-        </p>
-        <button
-          type="button"
-          onClick={onBackToGenerate}
-          className="mt-5 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-md"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Ir para Gerar escala
-        </button>
+      <div className="space-y-5">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-10 text-center max-w-xl mx-auto my-6">
+          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+            Nenhuma escala ativa nesta sessão
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-2">
+            Importe uma planilha, cadastre colaboradores em Funcionários ou acione o teste demonstrativo em Gerar escala para visualizar a distribuição 5x2.
+          </p>
+          <button
+            type="button"
+            onClick={onBackToGenerate}
+            className="mt-5 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 dark:bg-blue-700 dark:hover:bg-blue-600 rounded-md"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Ir para Gerar escala
+          </button>
+        </div>
+
+        {history.length > 0 && (
+          <SessionHistoryTable
+            history={history}
+            activeRunId={activeRunId}
+            onOpenRun={onOpenRun}
+            onDeleteRun={onDeleteRun}
+          />
+        )}
       </div>
     );
   }
@@ -113,11 +212,15 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
   const mandatoryViolations = run.result.validations.filter(
     (v) => v.severity === 'mandatory_violation' && !v.resolved
   );
-  const exportBlocked = mandatoryViolations.length > 0 || run.result.status === 'infeasible';
+  const pendingLegalValidations = run.result.validations.filter(
+    (v) => v.severity === 'pending_legal_validation'
+  );
+  const statusLabel = getGenerationStatusLabel(run.generationStatus);
+  const hasExportableRows = run.result.assignments.length > 0;
   const periodLabel = `${run.startDate} a ${run.endDate}`;
 
   async function handleExportExcel() {
-    if (!run || exportBlocked) return;
+    if (!run || !hasExportableRows) return;
     setExporting(true);
     setExportOpen(false);
     try {
@@ -130,6 +233,11 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
         validations: run.result.validations,
         sectors: run.input.sectors,
         operatingHours: run.input.operatingHours,
+        isDemo: run.dataMode === 'demo',
+        generationStatusLabel: statusLabel,
+        ruleSummary: run.result.explainability.respectedJourneysSummary,
+        strategyLabel: run.result.explainability.selectionCriteria,
+        infeasibilityReasons: run.result.infeasibilityReport?.reasons,
       });
     } finally {
       setExporting(false);
@@ -137,7 +245,7 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
   }
 
   function handleExportPdf() {
-    if (!run || exportBlocked) return;
+    if (!run || !hasExportableRows) return;
     setExportOpen(false);
     exportScheduleToPdf({
       unitName: run.unitName,
@@ -145,12 +253,20 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
       dates: run.input.dates,
       assignments: run.result.assignments,
       validations: run.result.validations,
+      coverage: run.result.coverage,
+      isDemo: run.dataMode === 'demo',
+      generationStatusLabel: statusLabel,
     });
   }
 
+  const hasPartialBreak =
+    Boolean(editingCell) &&
+    editingCell!.assignmentType === 'work' &&
+    Boolean(editingCell!.breakStart) !== Boolean(editingCell!.breakEnd);
+
   function saveInlineEdit(e: React.FormEvent) {
     e.preventDefault();
-    if (!editingCell) return;
+    if (!editingCell || hasPartialBreak) return;
 
     if (editingCell.assignmentType !== 'work') {
       onUpdateAssignment({
@@ -164,13 +280,17 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
         isManualOverride: true,
       });
     } else {
+      const hasStart = Boolean(editingCell.breakStart);
+      const hasEnd = Boolean(editingCell.breakEnd);
       const brkMins =
-        editingCell.breakStart && editingCell.breakEnd
+        hasStart && hasEnd
           ? computeWorkedMinutes(editingCell.breakStart, editingCell.breakEnd, 0)
-          : editingCell.breakMinutes || 60;
+          : 0;
       const worked = computeWorkedMinutes(editingCell.shiftStart, editingCell.shiftEnd, brkMins);
       onUpdateAssignment({
         ...editingCell,
+        breakStart: hasStart ? editingCell.breakStart : null,
+        breakEnd: hasEnd ? editingCell.breakEnd : null,
         breakMinutes: brkMins,
         workedMinutes: worked,
         isManualOverride: true,
@@ -185,104 +305,205 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
     return true;
   });
 
+  const coverageMetSlots = run.result.coverage.filter((c) => c.deficit === 0).length;
+  const coverageMetPct =
+    run.result.coverage.length > 0
+      ? Math.round((coverageMetSlots / run.result.coverage.length) * 100)
+      : 100;
+
   return (
     <div className="space-y-5">
+      {/* Demo Mode Isolation Banner */}
+      {run.dataMode === 'demo' && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 text-xs text-amber-950 dark:text-amber-100 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 rounded-lg">
+          <div>
+            <strong>MODO DE DEMONSTRAÇÃO — DADOS FICTÍCIOS:</strong> esta escala utiliza colaboradores e setores fictícios exclusivamente para validar o motor 5x2 e a detecção de déficits.
+          </div>
+          <button
+            type="button"
+            onClick={onClearDemo}
+            className="px-3 py-1.5 text-xs font-semibold text-amber-950 dark:text-amber-100 bg-white dark:bg-slate-900 border border-amber-400 dark:border-amber-700 rounded-md hover:bg-amber-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+          >
+            Limpar dados demonstrativos
+          </button>
+        </div>
+      )}
+
       {/* Header + Single Export Dropdown Button */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
             Resultados — {run.unitName}
           </h1>
-          <p className="text-sm text-slate-600 mt-1 font-mono tabular-nums">
-            Período: {run.startDate} a {run.endDate} · Origem: {run.importedFileName}
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 font-mono tabular-nums">
+            Período: {run.startDate} a {run.endDate} · Origem: {run.sourceLabel}
           </p>
         </div>
 
-        <div className="relative shrink-0" ref={dropdownRef}>
-          <button
-            type="button"
-            disabled={exportBlocked || exporting}
-            onClick={() => setExportOpen((o) => !o)}
+        <div className="flex items-center gap-2 shrink-0">
+          {onOpenHelp && (
+            <button
+              type="button"
+              onClick={() => onOpenHelp(8)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-blue-900 dark:text-blue-400 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md whitespace-nowrap"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              Ajuda
+            </button>
+          )}
+          <div className="relative" ref={dropdownRef}>
+            <button
+              type="button"
+              disabled={!hasExportableRows || exporting}
+              onClick={() => setExportOpen((o) => !o)}
             title={
-              exportBlocked
-                ? 'Resolva todas as violações trabalhistas obrigatórias antes de exportar'
-                : 'Exportar escala gerada'
+              !hasExportableRows
+                ? 'Sem registros gerados para exportação'
+                : 'Exportar escala e relatórios'
             }
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-md transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 dark:bg-blue-700 dark:hover:bg-blue-600 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:cursor-not-allowed rounded-md transition-colors whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
             {exporting ? 'GERANDO ARQUIVO...' : 'EXPORTAR ESCALA'}
             <ChevronDown className="w-4 h-4" />
           </button>
 
-          {exportOpen && !exportBlocked && (
-            <div className="absolute right-0 mt-1.5 w-52 bg-white border border-slate-200 rounded-md shadow-lg py-1 z-30">
+          {exportOpen && hasExportableRows && (
+            <div className="absolute right-0 mt-1.5 w-52 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-lg py-1 z-30">
               <button
                 type="button"
                 onClick={handleExportPdf}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 text-left"
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-left"
               >
-                <FileText className="w-4 h-4 text-red-700 shrink-0" />
+                <FileText className="w-4 h-4 text-red-700 dark:text-red-400 shrink-0" />
                 Baixar em PDF
               </button>
               <button
                 type="button"
                 onClick={handleExportExcel}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 text-left"
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-left"
               >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
+                <FileSpreadsheet className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                 Baixar em Excel
               </button>
             </div>
           )}
+          </div>
         </div>
       </div>
 
-      {/* Blocking or Warning Banner */}
-      {exportBlocked && (
-        <div className="flex items-start gap-2.5 p-3.5 text-xs text-red-800 bg-red-50 border border-red-200 rounded-md">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+      {/* Explicit Generation Status Banner */}
+      {run.generationStatus === 'valid' && (
+        <div className="flex items-start gap-2.5 p-3.5 text-xs text-emerald-900 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 rounded-md">
+          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
-            <strong>Exportação bloqueada:</strong> existem {mandatoryViolations.length} violação(ões) trabalhista(s) obrigatória(s) ou inviabilidade. Clique em uma célula da grade para ajustar manualmente ou revise a aba <strong>Validações</strong>.
+            <strong>{statusLabel}:</strong> todas as restrições trabalhistas obrigatórias e a cobertura mínima operacional foram atendidas no período.
           </div>
         </div>
       )}
 
-      {/* Compact Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        <div className="bg-white border border-slate-200 rounded-md px-4 py-3">
-          <div className="text-xs text-slate-500">Colaboradores</div>
-          <div className="font-mono tabular-nums text-xl font-bold text-slate-900 mt-0.5">
+      {run.generationStatus === 'valid_with_caveats' && (
+        <div className="flex items-start gap-2.5 p-3.5 text-xs text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md">
+          <Info className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <div>
+              <strong>{statusLabel}:</strong> escala matematicamente gerada sem violações operacionais diretas, porém com pontos de atenção registrados:
+            </div>
+            {pendingLegalValidations.length > 0 && (
+              <div>
+                • Regra trabalhista selecionada marcada como <strong>pendente de validação jurídica</strong> (não representa homologação definitiva).
+              </div>
+            )}
+            {run.result.metrics.totalDeficitSlots > 0 && (
+              <div>
+                • Existem <strong>{run.result.metrics.totalDeficitSlots}</strong> faixa(s) horária(s) com cobertura abaixo do mínimo configurado.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {(run.generationStatus === 'infeasible' ||
+        run.generationStatus === 'insufficient_data' ||
+        run.generationStatus === 'error') && (
+        <div className="flex items-start gap-2.5 p-3.5 text-xs text-red-900 dark:text-red-200 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-md">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <strong>{statusLabel}:</strong>{' '}
+            {run.result.infeasibilityReport?.reasons[0] ||
+              'Existem conflitos rígidos de cobertura ou regras trabalhistas. Revise as abas Cobertura, Comparativo & Explicabilidade ou Validações.'}{' '}
+            {hasExportableRows &&
+              'O rascunho atual pode ser ajustado manualmente clicando nas células ou exportado com indicação explícita de inviabilidade para auditoria.'}
+          </div>
+        </div>
+      )}
+
+      {/* Summary KPI Strip (Etapa 3) */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Situação</div>
+          <div
+            className={`text-sm font-bold mt-0.5 ${
+              run.generationStatus === 'valid'
+                ? 'text-emerald-700 dark:text-emerald-400'
+                : run.generationStatus === 'valid_with_caveats'
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : 'text-red-700 dark:text-red-400'
+            }`}
+          >
+            {statusLabel}
+          </div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Funcionários</div>
+          <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
             {run.employeeCount}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-md px-4 py-3">
-          <div className="text-xs text-slate-500">Horas planejadas</div>
-          <div className="font-mono tabular-nums text-xl font-bold text-slate-900 mt-0.5">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Horas planejadas</div>
+          <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
             {run.result.metrics.totalPlannedHours}h
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-md px-4 py-3">
-          <div className="text-xs text-slate-500">Cobertura média</div>
-          <div className="font-mono tabular-nums text-xl font-bold text-slate-900 mt-0.5">
-            {run.result.metrics.averageCoveragePct}%
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Folgas distribuídas</div>
+          <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+            {run.result.metrics.restDaysDistributedCount ?? run.result.explainability.totalRestDays}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-md px-4 py-3">
-          <div className="text-xs text-slate-500">Faixas com déficit</div>
-          <div
-            className={`font-mono tabular-nums text-xl font-bold mt-0.5 ${
-              run.result.metrics.totalDeficitSlots > 0 ? 'text-amber-700' : 'text-slate-900'
-            }`}
-          >
-            {run.result.metrics.totalDeficitSlots}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Domingos trabalhados</div>
+          <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+            {run.result.metrics.sundaysWorkedCount ?? 0}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-md px-4 py-3">
-          <div className="text-xs text-slate-500">Violações obrigatórias</div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Cobertura mín.</div>
+          <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+            {coverageMetPct}%
+          </div>
+          <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            {run.result.metrics.totalDeficitSlots} déficit(s)
+          </div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Pref. / Turnos alt.</div>
+          <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+            {run.result.metrics.unmetPreferencesCount ?? 0}
+            <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+              {' '}/ {run.result.metrics.shiftChangesCount}
+            </span>
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">não atend. / alter.</div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Violações rígidas</div>
           <div
             className={`font-mono tabular-nums text-xl font-bold mt-0.5 ${
-              mandatoryViolations.length > 0 ? 'text-red-700' : 'text-emerald-700'
+              mandatoryViolations.length > 0
+                ? 'text-red-700 dark:text-red-400'
+                : 'text-emerald-700 dark:text-emerald-400'
             }`}
           >
             {mandatoryViolations.length}
@@ -291,15 +512,16 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
       </div>
 
       {/* Sub-tabs & Filters */}
-      <div className="bg-white border border-slate-200 rounded-lg">
-        <div className="px-4 py-3 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex items-center gap-1 overflow-x-auto">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-3">
+          <div className="flex items-center flex-wrap gap-1">
             {(
               [
-                ['grid', 'Nova Escala 5x2'],
-                ['compare', 'Comparativo 6x1 vs 5x2'],
+                ['grid', 'Escala 5x2'],
                 ['coverage', `Cobertura (${run.result.metrics.totalDeficitSlots} déficits)`],
+                ['compare', 'Comparativo & Explicabilidade'],
                 ['compliance', `Validações (${run.result.validations.length})`],
+                ['history', `Sessão (${history.length})`],
               ] as Array<[ResultSubTab, string]>
             ).map(([key, label]) => (
               <button
@@ -308,8 +530,8 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
                 onClick={() => setSubTab(key)}
                 className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
                   subTab === key
-                    ? 'bg-blue-900 text-white'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    ? 'bg-blue-900 text-white dark:bg-blue-700'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
                 {label}
@@ -326,31 +548,33 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Buscar colaborador..."
-                  className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-md focus:outline-none focus:border-blue-900 w-44"
+                  className="pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-900 w-44"
                 />
               </div>
             )}
 
-            <select
-              value={sectorFilter}
-              onChange={(e) => setSectorFilter(e.target.value)}
-              className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white text-slate-800"
-            >
-              <option value="all">Todos os setores</option>
-              {sectorOptions.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+            {subTab !== 'history' && (
+              <select
+                value={sectorFilter}
+                onChange={(e) => setSectorFilter(e.target.value)}
+                className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-200"
+              >
+                <option value="all">Todos os setores</option>
+                {sectorOptions.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            )}
 
             {subTab === 'grid' && totalWeeks > 1 && (
-              <div className="flex items-center gap-1 border border-slate-300 rounded-md px-1.5 py-1 text-xs font-mono tabular-nums">
+              <div className="flex items-center gap-1 border border-slate-300 dark:border-slate-700 rounded-md px-1.5 py-1 text-xs font-mono tabular-nums">
                 <button
                   type="button"
                   disabled={weekIndex === 0}
                   onClick={() => setWeekIndex((w) => Math.max(0, w - 1))}
-                  className="p-0.5 text-slate-600 disabled:opacity-30"
+                  className="p-0.5 text-slate-600 dark:text-slate-400 disabled:opacity-30"
                   aria-label="Semana anterior"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
@@ -362,7 +586,7 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
                   type="button"
                   disabled={weekIndex >= totalWeeks - 1}
                   onClick={() => setWeekIndex((w) => Math.min(totalWeeks - 1, w + 1))}
-                  className="p-0.5 text-slate-600 disabled:opacity-30"
+                  className="p-0.5 text-slate-600 dark:text-slate-400 disabled:opacity-30"
                   aria-label="Próxima semana"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -371,7 +595,7 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
             )}
 
             {subTab === 'coverage' && (
-              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer ml-1">
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer ml-1">
                 <input
                   type="checkbox"
                   checked={onlyDeficits}
@@ -384,307 +608,314 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
           </div>
         </div>
 
-        {/* Inline Edit Drawer Bar when a Cell is Clicked */}
+        {/* Inline Edit Bar with Live Impact Revalidation Preview */}
         {editingCell && (
           <form
             onSubmit={saveInlineEdit}
-            className="px-4 py-3 bg-blue-50/70 border-b border-blue-200 flex flex-wrap items-end gap-3 text-xs"
+            className="px-4 py-3.5 bg-blue-50/70 dark:bg-blue-950/30 border-b border-blue-200 dark:border-blue-900 space-y-2.5 text-xs"
           >
-            <div>
-              <div className="font-semibold text-slate-900">
-                Ajuste manual: {editingCell.employeeName} ({editingCell.workDate})
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <div className="font-semibold text-slate-900 dark:text-slate-100">
+                  Ajuste manual: {editingCell.employeeName} ({editingCell.workDate})
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Revalidação imediata de 8h/dia, 11h entrejornada, intervalo, folgas e cobertura.
+                </div>
               </div>
-              <div className="text-[11px] text-slate-600">
-                Revalidação CLT / 5x2 executada automaticamente ao salvar.
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Situação
+                </label>
+                <select
+                  value={editingCell.assignmentType}
+                  onChange={(e) =>
+                    setEditingCell({
+                      ...editingCell,
+                      assignmentType: e.target.value as ScheduleAssignment['assignmentType'],
+                      shiftStart: editingCell.shiftStart || '08:00',
+                      shiftEnd: editingCell.shiftEnd || '17:00',
+                      breakStart: editingCell.breakStart || '12:00',
+                      breakEnd: editingCell.breakEnd || '13:00',
+                    })
+                  }
+                  className="px-2 py-1.5 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded text-xs"
+                >
+                  <option value="work">Trabalho</option>
+                  <option value="rest">Folga 5x2</option>
+                  <option value="holiday_off">Feriado / Loja fechada</option>
+                  <option value="absence">Indisponível / Afastado</option>
+                </select>
+              </div>
+
+              {editingCell.assignmentType === 'work' && (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Entrada
+                    </label>
+                    <input
+                      type="time"
+                      value={editingCell.shiftStart || ''}
+                      onChange={(e) => setEditingCell({ ...editingCell, shiftStart: e.target.value })}
+                      className="px-2 py-1.5 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Saída
+                    </label>
+                    <input
+                      type="time"
+                      value={editingCell.shiftEnd || ''}
+                      onChange={(e) => setEditingCell({ ...editingCell, shiftEnd: e.target.value })}
+                      className="px-2 py-1.5 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Int. Início
+                    </label>
+                    <input
+                      type="time"
+                      value={editingCell.breakStart || ''}
+                      onChange={(e) => setEditingCell({ ...editingCell, breakStart: e.target.value })}
+                      className="px-2 py-1.5 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Int. Fim
+                    </label>
+                    <input
+                      type="time"
+                      value={editingCell.breakEnd || ''}
+                      onChange={(e) => setEditingCell({ ...editingCell, breakEnd: e.target.value })}
+                      className="px-2 py-1.5 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded font-mono tabular-nums"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="submit"
+                  disabled={hasPartialBreak}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 dark:bg-blue-700 dark:hover:bg-blue-600 disabled:opacity-40 rounded"
+                >
+                  Aplicar e revalidar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingCell(null)}
+                  className="p-1.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+                  aria-label="Cancelar edição"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
 
-            <div>
-              <label className="block text-[11px] font-medium text-slate-700 mb-1">Situação</label>
-              <select
-                value={editingCell.assignmentType}
-                onChange={(e) =>
-                  setEditingCell({
-                    ...editingCell,
-                    assignmentType: e.target.value as ScheduleAssignment['assignmentType'],
-                    shiftStart: editingCell.shiftStart || '08:00',
-                    shiftEnd: editingCell.shiftEnd || '17:00',
-                    breakStart: editingCell.breakStart || '12:00',
-                    breakEnd: editingCell.breakEnd || '13:00',
-                  })
-                }
-                className="px-2 py-1.5 bg-white border border-slate-300 rounded text-xs"
-              >
-                <option value="work">Trabalho</option>
-                <option value="rest">Folga 5x2</option>
-                <option value="holiday_off">Feriado / Fechada</option>
-              </select>
-            </div>
-
-            {editingCell.assignmentType === 'work' && (
-              <>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-700 mb-1">Entrada</label>
-                  <input
-                    type="time"
-                    value={editingCell.shiftStart || ''}
-                    onChange={(e) => setEditingCell({ ...editingCell, shiftStart: e.target.value })}
-                    className="px-2 py-1.5 bg-white border border-slate-300 rounded font-mono tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-700 mb-1">Saída</label>
-                  <input
-                    type="time"
-                    value={editingCell.shiftEnd || ''}
-                    onChange={(e) => setEditingCell({ ...editingCell, shiftEnd: e.target.value })}
-                    className="px-2 py-1.5 bg-white border border-slate-300 rounded font-mono tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-700 mb-1">Int. Início</label>
-                  <input
-                    type="time"
-                    value={editingCell.breakStart || ''}
-                    onChange={(e) => setEditingCell({ ...editingCell, breakStart: e.target.value })}
-                    className="px-2 py-1.5 bg-white border border-slate-300 rounded font-mono tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-700 mb-1">Int. Fim</label>
-                  <input
-                    type="time"
-                    value={editingCell.breakEnd || ''}
-                    onChange={(e) => setEditingCell({ ...editingCell, breakEnd: e.target.value })}
-                    className="px-2 py-1.5 bg-white border border-slate-300 rounded font-mono tabular-nums"
-                  />
-                </div>
-              </>
+            {hasPartialBreak && (
+              <div className="p-2 rounded border text-[11px] font-medium bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900 text-red-800 dark:text-red-300">
+                Informe início e fim do intervalo ou deixe ambos vazios para remover o intervalo.
+              </div>
             )}
 
-            <div className="flex items-center gap-2 ml-auto">
-              <button
-                type="submit"
-                className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded"
+            {liveEditPreview && !hasPartialBreak && (
+              <div
+                className={`p-2 rounded border text-[11px] font-medium ${
+                  liveEditPreview.empViolations.length > 0 || liveEditPreview.deltaMandatory > 0
+                    ? 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900 text-red-800 dark:text-red-300'
+                    : 'bg-white/80 dark:bg-slate-900 border-blue-200 dark:border-blue-800 text-slate-700 dark:text-slate-300'
+                }`}
               >
-                Aplicar ajuste
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditingCell(null)}
-                className="p-1.5 text-slate-500 hover:text-slate-900"
-                aria-label="Cancelar edição"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+                Impacto previsto ao aplicar: violações rígidas totais ={' '}
+                <strong className="font-mono tabular-nums">{liveEditPreview.totalMandatory}</strong> (
+                {liveEditPreview.deltaMandatory >= 0 ? `+${liveEditPreview.deltaMandatory}` : liveEditPreview.deltaMandatory}
+                ) · faixas com déficit ={' '}
+                <strong className="font-mono tabular-nums">{liveEditPreview.totalDeficitSlots}</strong> (
+                {liveEditPreview.deltaDeficit >= 0 ? `+${liveEditPreview.deltaDeficit}` : liveEditPreview.deltaDeficit}
+                ).
+                {liveEditPreview.empViolations.length > 0 && (
+                  <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                    {liveEditPreview.empViolations.map((ev, i) => (
+                      <li key={i}>
+                        <strong className="font-mono">[{ev.ruleCode}]</strong> {ev.message}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </form>
         )}
 
         {/* TAB 1: Grid Employee x Day */}
         {subTab === 'grid' && (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 border-b border-slate-200">
-                <tr>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700 sticky left-0 bg-slate-50 z-10 min-w-[200px]">
-                    Funcionário
-                  </th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700 min-w-[120px]">Setor</th>
-                  {visibleDates.map((d) => {
-                    const utcDay = new Date(d + 'T12:00:00Z').getUTCDay();
+            {run.result.assignments.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                Nenhuma alocação diária gerada. Verifique os motivos na aba Validações ou Comparativo & Explicabilidade.
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
+                  <tr>
+                    <th className="py-2.5 px-3 font-semibold sticky left-0 bg-slate-50 dark:bg-slate-950 z-10 min-w-[200px]">
+                      Funcionário
+                    </th>
+                    <th className="py-2.5 px-3 font-semibold min-w-[120px]">Setor</th>
+                    {visibleDates.map((d) => {
+                      const utcDay = new Date(d + 'T12:00:00Z').getUTCDay();
+                      return (
+                        <th
+                          key={d}
+                          className="py-2.5 px-2.5 font-semibold font-mono tabular-nums text-center min-w-[115px]"
+                        >
+                          {DAY_SHORT[utcDay]} {d.slice(8)}/{d.slice(5, 7)}
+                        </th>
+                      );
+                    })}
+                    <th className="py-2.5 px-3 font-semibold text-right font-mono">Horas (sem)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredEmployees.map((emp) => {
+                    const weekWorkedMins = visibleDates.reduce((acc, d) => {
+                      const a = assignmentIndex.get(`${emp.id}::${d}`);
+                      return acc + (a?.workedMinutes || 0);
+                    }, 0);
                     return (
-                      <th
-                        key={d}
-                        className="py-2.5 px-2.5 font-semibold text-slate-700 font-mono tabular-nums text-center min-w-[110px]"
-                      >
-                        {DAY_SHORT[utcDay]} {d.slice(8)}/{d.slice(5, 7)}
-                      </th>
-                    );
-                  })}
-                  <th className="py-2.5 px-3 font-semibold text-slate-700 text-right font-mono">
-                    Horas (sem)
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredEmployees.map((emp) => {
-                  const weekWorkedMins = visibleDates.reduce((acc, d) => {
-                    const a = assignmentIndex.get(`${emp.id}::${d}`);
-                    return acc + (a?.workedMinutes || 0);
-                  }, 0);
-                  return (
-                    <tr key={emp.id} className="hover:bg-slate-50/70">
-                      <td className="py-2 px-3 sticky left-0 bg-white z-10 border-r border-slate-100">
-                        <div className="font-medium text-slate-900 truncate max-w-[210px]">
-                          {emp.fullName}
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-400">
-                          Mat. {emp.registrationCode}
-                        </div>
-                      </td>
-                      <td className="py-2 px-3 text-slate-700 whitespace-nowrap">
-                        {emp.sectorName || emp.sectorId}
-                      </td>
-                      {visibleDates.map((d) => {
-                        const cell = assignmentIndex.get(`${emp.id}::${d}`);
-                        if (!cell) {
+                      <tr key={emp.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2 px-3 sticky left-0 bg-white dark:bg-slate-900 z-10 border-r border-slate-100 dark:border-slate-800">
+                          <div className="font-medium text-slate-900 dark:text-slate-100 truncate max-w-[210px]">
+                            {emp.fullName}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-400">
+                            Mat. {emp.registrationCode}
+                          </div>
+                        </td>
+                        <td className="py-2 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                          {emp.sectorName || emp.sectorId}
+                        </td>
+                        {visibleDates.map((d) => {
+                          const cell = assignmentIndex.get(`${emp.id}::${d}`);
+                          if (!cell) {
+                            return (
+                              <td key={d} className="py-2 px-2 text-center text-slate-400">
+                                —
+                              </td>
+                            );
+                          }
+                          const isSelected = editingCell?.id === cell.id;
                           return (
-                            <td key={d} className="py-2 px-2 text-center text-slate-400">
-                              —
+                            <td key={d} className="py-1.5 px-1.5 text-center">
+                              <button
+                                type="button"
+                                onClick={() => setEditingCell(cell)}
+                                className={`w-full px-2 py-1.5 rounded text-center transition-colors border ${
+                                  isSelected
+                                    ? 'border-blue-900 bg-blue-50 dark:border-blue-500 dark:bg-blue-950/60'
+                                    : cell.assignmentType === 'work'
+                                      ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-blue-400'
+                                      : cell.assignmentType === 'rest'
+                                        ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:border-emerald-400'
+                                        : 'border-amber-200 dark:border-amber-900 bg-amber-50/60 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                                }`}
+                              >
+                                {cell.assignmentType === 'work' ? (
+                                  <div>
+                                    <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                                      {cell.shiftStart}–{cell.shiftEnd}
+                                    </div>
+                                    <div className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                      Int {cell.breakStart || '--'}
+                                      {cell.isManualOverride ? ' *' : ''}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="font-medium text-[11px]">
+                                    {cell.assignmentType === 'rest'
+                                      ? 'Folga'
+                                      : cell.assignmentType === 'holiday_off'
+                                        ? 'Feriado'
+                                        : 'Indisp.'}
+                                  </div>
+                                )}
+                              </button>
                             </td>
                           );
-                        }
-                        const isSelected = editingCell?.id === cell.id;
-                        return (
-                          <td key={d} className="py-1.5 px-1.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() => setEditingCell(cell)}
-                              className={`w-full px-2 py-1.5 rounded text-center transition-colors border ${
-                                isSelected
-                                  ? 'border-blue-900 bg-blue-50'
-                                  : cell.assignmentType === 'work'
-                                    ? 'border-slate-200 bg-white hover:border-blue-400'
-                                    : cell.assignmentType === 'rest'
-                                      ? 'border-emerald-200 bg-emerald-50/60 text-emerald-800 hover:border-emerald-400'
-                                      : 'border-amber-200 bg-amber-50/60 text-amber-800'
-                              }`}
-                            >
-                              {cell.assignmentType === 'work' ? (
-                                <div>
-                                  <div className="font-mono tabular-nums font-semibold text-slate-900">
-                                    {cell.shiftStart}–{cell.shiftEnd}
-                                  </div>
-                                  <div className="text-[10px] font-mono tabular-nums text-slate-500">
-                                    Int {cell.breakStart || '--'}
-                                    {cell.isManualOverride ? ' *' : ''}
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="font-medium text-[11px]">
-                                  {cell.assignmentType === 'rest' ? 'Folga' : 'Feriado'}
-                                </div>
-                              )}
-                            </button>
-                          </td>
-                        );
-                      })}
-                      <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-slate-800">
-                        {(weekWorkedMins / 60).toFixed(1)}h
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        })}
+                        <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
+                          {(weekWorkedMins / 60).toFixed(1)}h
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
           </div>
         )}
 
-        {/* TAB 2: Original 6x1 vs New 5x2 Comparison */}
-        {subTab === 'compare' && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 border-b border-slate-200">
-                <tr>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700">Colaborador</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700">Setor</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700">Turno original (6x1)</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700">Folgas originais</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700">Novo turno (5x2)</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700">Folgas 5x2 no período</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700 text-right font-mono">
-                    Total horas
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredEmployees.map((emp) => {
-                  const orig = run.importedEmployees.find(
-                    (ie) => ie.registrationCode === emp.registrationCode && ie.fullName === emp.fullName
-                  );
-                  const empAssignments = run.result.assignments.filter((a) => a.employeeId === emp.id);
-                  const workShifts = empAssignments.filter((a) => a.assignmentType === 'work');
-                  const restDates = empAssignments
-                    .filter((a) => a.assignmentType === 'rest' || a.assignmentType === 'holiday_off')
-                    .map((a) => {
-                      const d = new Date(a.workDate + 'T12:00:00Z').getUTCDay();
-                      return `${DAY_SHORT[d]} ${a.workDate.slice(8)}/${a.workDate.slice(5, 7)}`;
-                    });
-                  const totalMins = empAssignments.reduce((acc, a) => acc + a.workedMinutes, 0);
-                  const sampleShift = workShifts[0];
-
-                  return (
-                    <tr key={emp.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-3 font-medium text-slate-900">{emp.fullName}</td>
-                      <td className="py-2.5 px-3 text-slate-700">{emp.sectorName || emp.sectorId}</td>
-                      <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600">
-                        {emp.habitualStart}–{emp.habitualEnd}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-600">
-                        {orig?.currentRestDays.length ? orig.currentRestDays.join(', ') : '1 folga/sem'}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono tabular-nums text-slate-900 font-medium">
-                        {sampleShift ? `${sampleShift.shiftStart}–${sampleShift.shiftEnd}` : '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-emerald-800 font-medium">
-                        {restDates.join(' · ') || '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
-                        {(totalMins / 60).toFixed(1)}h
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* TAB 3: Operational Coverage */}
+        {/* TAB 2: Operational Coverage (§6.3 explicit columns) */}
         {subTab === 'coverage' && (
-          <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+          <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
             <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 border-b border-slate-200 sticky top-0">
+              <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 sticky top-0">
                 <tr>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700">Data</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700">Setor</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700">Faixa horária</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700 text-right font-mono">Ativos</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700 text-right font-mono">Em intervalo</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700 text-right font-mono">Mínimo</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700 text-right font-mono">Ideal</th>
-                  <th className="py-2.5 px-3 font-semibold text-slate-700 text-right font-mono">Déficit</th>
+                  <th className="py-2.5 px-3 font-semibold">Setor</th>
+                  <th className="py-2.5 px-3 font-semibold">Data</th>
+                  <th className="py-2.5 px-3 font-semibold">Horário</th>
+                  <th className="py-2.5 px-3 font-semibold text-right font-mono">Mínimo</th>
+                  <th className="py-2.5 px-3 font-semibold text-right font-mono">Ideal</th>
+                  <th className="py-2.5 px-3 font-semibold text-right font-mono">Alocado</th>
+                  <th className="py-2.5 px-3 font-semibold text-right font-mono">Em intervalo</th>
+                  <th className="py-2.5 px-3 font-semibold text-right font-mono">Déficit</th>
+                  <th className="py-2.5 px-3 font-semibold">Resultado</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredCoverage.map((c, idx) => (
-                  <tr key={`${c.sectorId}-${c.workDate}-${c.slotStart}-${idx}`} className="hover:bg-slate-50">
-                    <td className="py-2 px-3 font-mono tabular-nums text-slate-700">
+                  <tr key={`${c.sectorId}-${c.workDate}-${c.slotStart}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td className="py-2 px-3 font-medium text-slate-900 dark:text-slate-100">
+                      {c.sectorName}
+                    </td>
+                    <td className="py-2 px-3 font-mono tabular-nums text-slate-700 dark:text-slate-300">
                       {c.dayLabel} {c.workDate}
                     </td>
-                    <td className="py-2 px-3 font-medium text-slate-900">{c.sectorName}</td>
-                    <td className="py-2 px-3 font-mono tabular-nums text-slate-700">
+                    <td className="py-2 px-3 font-mono tabular-nums text-slate-700 dark:text-slate-300">
                       {c.slotStart}–{c.slotEnd}
                     </td>
-                    <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
-                      {c.scheduledActive}
-                    </td>
-                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-500">
-                      {c.onBreak}
-                    </td>
-                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700">
+                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                       {c.minRequired}
                     </td>
-                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-500">
+                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
                       {c.idealRequired}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                      {c.scheduledActive}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {c.onBreak}
                     </td>
                     <td
                       className={`py-2 px-3 text-right font-mono tabular-nums font-semibold ${
-                        c.deficit > 0 ? 'text-red-700' : 'text-emerald-700'
+                        c.deficit > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {c.deficit > 0 ? `-${c.deficit}` : '0'}
+                    </td>
+                    <td
+                      className={`py-2 px-3 font-semibold ${
+                        c.deficit > 0
+                          ? 'text-red-700 dark:text-red-400'
+                          : 'text-emerald-700 dark:text-emerald-400'
+                      }`}
+                    >
+                      {c.status || (c.deficit > 0 ? 'Déficit' : 'Atendido')}
                     </td>
                   </tr>
                 ))}
@@ -693,12 +924,153 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
           </div>
         )}
 
+        {/* TAB 3: Original 6x1 vs New 5x2 Comparison & Explainability */}
+        {subTab === 'compare' && (
+          <div className="p-4 space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+              <div className="border border-slate-200 dark:border-slate-800 rounded-md p-4 space-y-2.5 bg-slate-50/70 dark:bg-slate-950/60">
+                <h3 className="font-display font-semibold text-slate-900 dark:text-slate-100">
+                  Explicabilidade da escala gerada
+                </h3>
+                <div className="text-slate-600 dark:text-slate-300">
+                  <strong>Resumo de jornada:</strong> {run.result.explainability.respectedJourneysSummary}
+                </div>
+                <div className="text-slate-600 dark:text-slate-300">
+                  <strong>Critério principal:</strong> {run.result.explainability.selectionCriteria}
+                </div>
+                <div className="font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                  Total de alocação: {run.result.explainability.allocatedEmployees} colaboradores ·{' '}
+                  {run.result.explainability.totalWorkDays} diárias trabalhadas ·{' '}
+                  {run.result.explainability.totalRestDays} folgas no período
+                </div>
+                {run.input.previousPeriodLastRestByEmployee && (
+                  <div className="text-blue-900 dark:text-blue-300 font-medium">
+                    Continuidade verificada: o último dia do período anterior nesta unidade foi considerado para impedir folgas consecutivas na virada entre períodos.
+                  </div>
+                )}
+                {run.result.explainability.normativeTransitions &&
+                  run.result.explainability.normativeTransitions.length > 0 && (
+                    <div className="text-blue-900 dark:text-blue-300 space-y-0.5">
+                      <div className="font-semibold">Transições normativas aplicadas por data:</div>
+                      {run.result.explainability.normativeTransitions.map((nt, i) => (
+                        <div key={i}>• {nt}</div>
+                      ))}
+                    </div>
+                  )}
+                <div>
+                  <div className="font-semibold text-slate-800 dark:text-slate-200 mb-1">
+                    Restrições rígidas verificadas:
+                  </div>
+                  <ul className="list-disc pl-5 space-y-0.5 text-slate-600 dark:text-slate-400">
+                    {run.result.explainability.hardConstraintsChecked.map((c, i) => (
+                      <li key={i}>{c}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              <div className="border border-slate-200 dark:border-slate-800 rounded-md p-4 space-y-2.5 bg-slate-50/70 dark:bg-slate-950/60">
+                <h3 className="font-display font-semibold text-slate-900 dark:text-slate-100">
+                  Critérios aplicados e diagnóstico de capacidade
+                </h3>
+                <div>
+                  <div className="font-semibold text-slate-800 dark:text-slate-200 mb-1">
+                    Critérios de otimização 5x2:
+                  </div>
+                  <ul className="list-disc pl-5 space-y-0.5 text-slate-600 dark:text-slate-400">
+                    {run.result.explainability.softCriteriaApplied.map((s, i) => (
+                      <li key={i}>{s}</li>
+                    ))}
+                  </ul>
+                </div>
+                {run.result.infeasibilityReport && run.result.infeasibilityReport.deficitSectors.length > 0 && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                    <div className="font-semibold text-amber-800 dark:text-amber-300 mb-1">
+                      Setores com déficit em 5x2:
+                    </div>
+                    <ul className="list-disc pl-5 space-y-0.5 text-amber-900 dark:text-amber-200">
+                      {run.result.infeasibilityReport.deficitSectors.map((ds) => (
+                        <li key={ds.sectorId}>
+                          {ds.sectorName}: {ds.uncoveredSlots} faixa(s) sem cobertura mínima (pico -{ds.peakDeficit}, estimativa +{ds.additionalHeadcountNeeded} colaborador(es))
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-md">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
+                  <tr>
+                    <th className="py-2.5 px-3 font-semibold">Colaborador</th>
+                    <th className="py-2.5 px-3 font-semibold">Setor</th>
+                    <th className="py-2.5 px-3 font-semibold">Turno original</th>
+                    <th className="py-2.5 px-3 font-semibold">Folgas anteriores</th>
+                    <th className="py-2.5 px-3 font-semibold">Novo turno (5x2)</th>
+                    <th className="py-2.5 px-3 font-semibold">Folgas 5x2 no período</th>
+                    <th className="py-2.5 px-3 font-semibold text-right font-mono">Domingos trab.</th>
+                    <th className="py-2.5 px-3 font-semibold text-right font-mono">Total horas</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredEmployees.map((emp) => {
+                    const empAssignments = run.result.assignments.filter((a) => a.employeeId === emp.id);
+                    const workShifts = empAssignments.filter((a) => a.assignmentType === 'work');
+                    const restDates = empAssignments
+                      .filter((a) => a.assignmentType === 'rest' || a.assignmentType === 'holiday_off')
+                      .map((a) => {
+                        const d = new Date(a.workDate + 'T12:00:00Z').getUTCDay();
+                        return `${DAY_SHORT[d]} ${a.workDate.slice(8)}/${a.workDate.slice(5, 7)}`;
+                      });
+                    const sundayWorkCount = workShifts.filter(
+                      (a) => new Date(a.workDate + 'T12:00:00Z').getUTCDay() === 0
+                    ).length;
+                    const totalMins = empAssignments.reduce((acc, a) => acc + a.workedMinutes, 0);
+                    const sampleShift = workShifts[0];
+
+                    return (
+                      <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-slate-100">
+                          {emp.fullName}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
+                          {emp.sectorName || emp.sectorId}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                          {emp.habitualStart}–{emp.habitualEnd}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">
+                          {emp.currentRestDays.length ? emp.currentRestDays.join(', ') : '1 folga/sem'}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-900 dark:text-slate-100 font-medium">
+                          {sampleShift ? `${sampleShift.shiftStart}–${sampleShift.shiftEnd}` : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-emerald-800 dark:text-emerald-400 font-medium">
+                          {restDates.join(' · ') || '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                          {sundayWorkCount}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                          {(totalMins / 60).toFixed(1)}h
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
         {/* TAB 4: Compliance & Infeasibility */}
         {subTab === 'compliance' && (
           <div className="p-4 space-y-4">
             {run.result.infeasibilityReport && (
-              <div className="border border-amber-200 bg-amber-50 rounded-md p-4 space-y-2 text-xs text-amber-900">
-                <div className="font-semibold">Diagnóstico de capacidade e cobertura 5x2</div>
+              <div className="border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 rounded-md p-4 space-y-2 text-xs text-amber-950 dark:text-amber-200">
+                <div className="font-semibold">Diagnóstico de restrições e capacidade 5x2</div>
                 <ul className="list-disc pl-5 space-y-1">
                   {run.result.infeasibilityReport.reasons.map((r, i) => (
                     <li key={i}>{r}</li>
@@ -708,32 +1080,32 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
             )}
 
             {run.result.validations.length === 0 ? (
-              <div className="flex items-center gap-2 text-sm text-emerald-700 font-medium py-4">
+              <div className="flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-400 font-medium py-4">
                 <CheckCircle2 className="w-5 h-5" />
                 Nenhuma violação trabalhista detectada no período gerado.
               </div>
             ) : (
-              <div className="overflow-x-auto border border-slate-200 rounded-md">
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-md">
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-50 border-b border-slate-200">
+                  <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
                     <tr>
-                      <th className="py-2.5 px-3 font-semibold text-slate-700">Tipo</th>
-                      <th className="py-2.5 px-3 font-semibold text-slate-700">Regra</th>
-                      <th className="py-2.5 px-3 font-semibold text-slate-700">Colaborador</th>
-                      <th className="py-2.5 px-3 font-semibold text-slate-700">Data</th>
-                      <th className="py-2.5 px-3 font-semibold text-slate-700">Descrição</th>
+                      <th className="py-2.5 px-3 font-semibold">Tipo</th>
+                      <th className="py-2.5 px-3 font-semibold">Regra</th>
+                      <th className="py-2.5 px-3 font-semibold">Colaborador</th>
+                      <th className="py-2.5 px-3 font-semibold">Data</th>
+                      <th className="py-2.5 px-3 font-semibold">Descrição</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {run.result.validations.map((v, idx) => (
                       <tr key={idx}>
                         <td
                           className={`py-2 px-3 font-semibold whitespace-nowrap ${
                             v.severity === 'mandatory_violation'
-                              ? 'text-red-700'
+                              ? 'text-red-700 dark:text-red-400'
                               : v.severity === 'pending_legal_validation'
-                                ? 'text-amber-700'
-                                : 'text-slate-700'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-slate-700 dark:text-slate-300'
                           }`}
                         >
                           {v.severity === 'mandatory_violation'
@@ -742,14 +1114,16 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
                               ? 'Validação jurídica'
                               : 'Aviso'}
                         </td>
-                        <td className="py-2 px-3 font-mono text-slate-700 whitespace-nowrap">
+                        <td className="py-2 px-3 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           {v.ruleCode}
                         </td>
-                        <td className="py-2 px-3 text-slate-900">{v.employeeName || 'Geral'}</td>
-                        <td className="py-2 px-3 font-mono tabular-nums text-slate-600">
+                        <td className="py-2 px-3 text-slate-900 dark:text-slate-100">
+                          {v.employeeName || 'Geral'}
+                        </td>
+                        <td className="py-2 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400">
                           {v.workDate || '—'}
                         </td>
-                        <td className="py-2 px-3 text-slate-700">{v.message}</td>
+                        <td className="py-2 px-3 text-slate-700 dark:text-slate-300">{v.message}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -758,7 +1132,128 @@ export function ResultsPage({ run, onUpdateAssignment, onBackToGenerate }: Resul
             )}
           </div>
         )}
+
+        {/* TAB 5: Session History */}
+        {subTab === 'history' && (
+          <div className="p-4">
+            <SessionHistoryTable
+              history={history}
+              activeRunId={activeRunId}
+              onOpenRun={onOpenRun}
+              onDeleteRun={onDeleteRun}
+            />
+          </div>
+        )}
       </div>
+    </div>
+  );
+}
+
+function SessionHistoryTable({
+  history,
+  activeRunId,
+  onOpenRun,
+  onDeleteRun,
+}: {
+  history: ScheduleRunRecord[];
+  activeRunId: string | null;
+  onOpenRun: (runId: string) => void;
+  onDeleteRun: (runId: string) => void;
+}) {
+  if (history.length === 0) {
+    return (
+      <div className="text-center py-6 text-xs text-slate-500 dark:text-slate-400">
+        Nenhuma geração registrada na sessão atual.
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md overflow-x-auto">
+      <table className="w-full text-left text-xs border-collapse">
+        <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
+          <tr>
+            <th className="py-2.5 px-3 font-semibold">Gerado em</th>
+            <th className="py-2.5 px-3 font-semibold">Modo</th>
+            <th className="py-2.5 px-3 font-semibold">Unidade</th>
+            <th className="py-2.5 px-3 font-semibold">Origem</th>
+            <th className="py-2.5 px-3 font-semibold">Período</th>
+            <th className="py-2.5 px-3 font-semibold text-right font-mono">Func.</th>
+            <th className="py-2.5 px-3 font-semibold">Situação</th>
+            <th className="py-2.5 px-3 font-semibold text-right">Ações</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+          {history.map((item) => {
+            const isActive = item.id === activeRunId;
+            return (
+              <tr
+                key={item.id}
+                className={
+                  isActive
+                    ? 'bg-blue-50/50 dark:bg-blue-950/30'
+                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                }
+              >
+                <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                  {new Date(item.createdAt).toLocaleString('pt-BR')}
+                </td>
+                <td className="py-2.5 px-3 font-medium">
+                  {item.dataMode === 'demo' ? (
+                    <span className="text-amber-700 dark:text-amber-400">Demonstração</span>
+                  ) : (
+                    <span className="text-slate-700 dark:text-slate-300">Operacional</span>
+                  )}
+                </td>
+                <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-slate-100">
+                  {item.unitName}
+                </td>
+                <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-400">
+                  {item.sourceLabel}
+                </td>
+                <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  {item.startDate} a {item.endDate}
+                </td>
+                <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
+                  {item.employeeCount}
+                </td>
+                <td className="py-2.5 px-3 font-semibold">
+                  <span
+                    className={
+                      item.generationStatus === 'valid'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : item.generationStatus === 'valid_with_caveats'
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-red-700 dark:text-red-400'
+                    }
+                  >
+                    {getGenerationStatusLabel(item.generationStatus)}
+                  </span>
+                </td>
+                <td className="py-2.5 px-3 text-right">
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenRun(item.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-900 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 border border-blue-200 dark:border-blue-800 rounded whitespace-nowrap"
+                    >
+                      <ExternalLink className="w-3 h-3" /> Abrir
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteRun(item.id)}
+                      className="p-1 text-slate-400 hover:text-red-700 dark:hover:text-red-400"
+                      title="Remover"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

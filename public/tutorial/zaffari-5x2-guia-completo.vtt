@@ -1,0 +1,51 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:18.000
+[1. Visão geral e proveniência dos dados]
+Bem-vindo ao Zaffari 5x2. A plataforma converte escalas atuais do modelo 6x1 para propostas 5x2 diretamente no navegador, separando dados oficiais das lojas, dados importados, ajustes manuais e resultados do motor.
+
+2
+00:00:18.000 --> 00:00:36.000
+[2. Seleção das 47 unidades e horários]
+Na tela Gerar escala, selecione qualquer uma das 42 lojas Zaffari e Bourbon ou 5 unidades Cestto. O painel mostra os horários comerciais individuais de segunda a sábado, domingos e feriados.
+
+3
+00:00:36.000 --> 00:00:54.000
+[3. Período (7 a 35 dias) e folgas não consecutivas]
+Defina a data inicial e use os atalhos de 7, 14, 28 ou 35 dias. O sistema detecta automaticamente mudanças normativas de 44 para 42 e 40 horas semanais e aplica a regra obrigatória de folgas não consecutivas.
+
+4
+00:00:54.000 --> 00:01:12.000
+[4. Importação e mapeamento de planilhas]
+Baixe a planilha padrão ou importe um arquivo Excel ou CSV. Você pode mapear colunas fora de ordem, conferir registros válidos e corrigir horários ou intervalos diretamente na pré-visualização antes de confirmar.
+
+5
+00:01:12.000 --> 00:01:30.000
+[5. Cadastro manual e restrições individuais]
+Na aba Funcionários, adicione, edite ou duplique colaboradores manualmente, configurando restrições como somente manhã, não trabalha aos domingos e datas de indisponibilidade justificada.
+
+6
+00:01:30.000 --> 00:01:48.000
+[6. Configurações da loja, feriados e setores]
+Em Configurações, ajuste horários comerciais isolados da unidade, cadastre datas especiais e defina o mínimo e ideal de funcionários ativos por setor e faixa horária.
+
+7
+00:01:48.000 --> 00:02:06.000
+[7. Execução do motor 5x2 e teste demonstrativo]
+Escolha o critério de otimização e clique em Gerar nova escala, ou utilize o botão de teste demonstrativo para validar com dados fictícios isolados como o motor aponta déficits operacionais.
+
+8
+00:02:06.000 --> 00:02:24.000
+[8. Análise de resultados, cobertura e validações]
+Na tela Resultados, navegue pelas abas Escala 5x2, Cobertura, Comparativo e Explicabilidade, Validações e Sessão. Cada déficit de faixa horária ou violação é listado com clareza.
+
+9
+00:02:24.000 --> 00:02:42.000
+[9. Edição manual da grade com revalidação ao vivo]
+Clicando em qualquer célula da grade, você ajusta turnos ou folgas manualmente e visualiza na hora o impacto em violações trabalhistas, folgas consecutivas e cobertura mínima.
+
+10
+00:02:42.000 --> 00:03:00.000
+[10. Exportação final em Excel e PDF]
+Para concluir, clique em Exportar escala e escolha Baixar em Excel, com 5 abas completas, ou Baixar em PDF semanal pronto para conferência na loja.
