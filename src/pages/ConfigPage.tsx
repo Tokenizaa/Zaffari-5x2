@@ -85,8 +85,9 @@ export function ConfigPage({
   }, [sectors, selectedSectorId]);
 
   const activeSector = sectors.find((s) => s.id === selectedSectorId) || sectors[0];
+  const unitActiveEmployees = employees.filter((employee) => employee.active && employee.unitId === unit.id);
   const activeSectorEmployees = activeSector
-    ? employees.filter((employee) => employee.active && employee.unitId === unit.id && employee.sectorId === activeSector.id)
+    ? unitActiveEmployees.filter((employee) => employee.sectorId === activeSector.id)
     : [];
 
   const isCeilingMode =
@@ -326,7 +327,7 @@ export function ConfigPage({
             Configurações operacionais e regras
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Edite individualmente os horários da unidade selecionada, demanda por setor e parâmetros trabalhistas.
+            Configure esta loja em três etapas: funcionamento, setores e pessoas por faixa, regras de jornada.
           </p>
         </div>
 
@@ -544,6 +545,10 @@ export function ConfigPage({
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Cadastre somente os setores que realmente existem nesta loja. Em cada faixa, informe quantas pessoas precisam estar trabalhando ao mesmo tempo. Mínimo = necessário para operar; desejado = quadro ideal.
               </p>
+              <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+                <span>Setores cadastrados nesta loja: <strong className="text-slate-900 dark:text-slate-100">{sectors.length}</strong></span>
+                <span>Funcionários ativos nesta loja: <strong className="text-slate-900 dark:text-slate-100">{unitActiveEmployees.length}</strong></span>
+              </div>
             </div>
           </div>
 
@@ -703,6 +708,7 @@ export function ConfigPage({
               </tbody>
             </table>
             </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Se todas as faixas estiverem com mínimo 0 e desejado 0, a demanda continua como não configurada. Informe as quantidades reais para calcular a cobertura.</p>
           </div>
         )}
         {!activeSector && (
