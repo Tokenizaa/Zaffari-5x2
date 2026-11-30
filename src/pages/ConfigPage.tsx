@@ -324,7 +324,7 @@ export function ConfigPage({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-            Configurações operacionais e regras
+            Configuração da loja
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
             Configure esta loja em três etapas: funcionamento, setores e pessoas por faixa, regras de jornada.
@@ -360,8 +360,9 @@ export function ConfigPage({
             Unidade em edição (alterações ficam isoladas nesta loja)
           </div>
           <div className="text-slate-500 dark:text-slate-400">
-            {unit.commercialFormat} · {unit.city}/{unit.state} · Dados oficiais: {unit.sourceName} ·{' '}
-            {unit.userModified ? 'Editado manualmente na sessão' : 'Sem edição manual'}
+            {unit.commercialFormat} · {unit.city}/{unit.state} · Fonte dos horários: {unit.sourceName} ·{' '}
+            {unit.verificationStatus === 'verified_operational' ? 'Horários confirmados na operação' : 'Horários de referência — confirmar com a unidade'} ·{' '}
+            {unit.userModified ? 'Editado manualmente nesta sessão' : 'Sem edição manual'}
           </div>
         </div>
         <select
@@ -727,7 +728,7 @@ export function ConfigPage({
                 3. Regras trabalhistas
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Rastreabilidade normativa e separação entre regra homologada e pendente.
+                Defina jornada, intervalos e descanso. As folgas não consecutivas permanecem como regra fixa.
               </p>
             </div>
           </div>
@@ -849,7 +850,7 @@ export function ConfigPage({
 
               <div>
                 <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Entrejornada mín. (h)
+                  Descanso mínimo entre turnos (h)
                 </label>
                 <input
                   type="number"
@@ -868,7 +869,7 @@ export function ConfigPage({
 
               <div>
                 <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Intervalo p/ &gt;6h (min)
+                  Intervalo para jornadas acima de 6h (min)
                 </label>
                 <input
                   type="number"
