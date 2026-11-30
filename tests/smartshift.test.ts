@@ -1540,6 +1540,29 @@ describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecuti
     expect(out.explainability.unconfiguredSectors).toContain('Estoque Sem Demanda');
   });
 
+  it('31. Faixa com mínimo e ideal zerados continua sem demanda configurada', () => {
+    const unit = buildInitialUnits()[0];
+    const sector: Sector = {
+      id: 'sec-zero-demand',
+      unitId: unit.id,
+      code: 'ZERO',
+      name: 'Setor sem demanda definida',
+      openTime: '07:30',
+      closeTime: '22:00',
+      active: true,
+      requirements: [{ dayType: 'weekday', slotStart: '07:30', slotEnd: '22:00', minStaff: 0, idealStaff: 0 }],
+    };
+    const coverage = calculateSectorCoverage({
+      dates: ['2026-12-21'],
+      sectors: [sector],
+      assignments: [],
+      operatingHours: unit.operatingHours || [],
+    });
+    expect(coverage).toHaveLength(1);
+    expect(coverage[0].status).toBe('Não configurado');
+    expect(coverage[0].hasConfiguredRequirements).toBe(false);
+  });
+
   it('28. Bloqueio de exportação padrão em Escala inválida e permissão exclusiva com selo de auditoria', async () => {
     const unit = buildInitialUnits()[0];
     const dates = enumerateDates('2026-12-21', '2026-12-27');
