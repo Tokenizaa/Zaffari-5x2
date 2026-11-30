@@ -16,7 +16,7 @@ import {
   Trash2,
   HelpCircle,
 } from 'lucide-react';
-import type { GenerationStatus, ScheduleAssignment } from '../types/smartshift';
+import type { CoverageSlotMetric, GenerationStatus, ScheduleAssignment } from '../types/smartshift';
 import type { ScheduleRunRecord } from '../types/zaffari5x2';
 import { computeWorkedMinutes } from '../engine/laborEngine';
 import { finalizeLocalSolution } from '../engine/optimizerEngine';
@@ -77,11 +77,13 @@ export function ResultsPage({
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [editingCell, setEditingCell] = useState<ScheduleAssignment | null>(null);
+  const [selectedCoverage, setSelectedCoverage] = useState<CoverageSlotMetric | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setWeekIndex(0);
     setEditingCell(null);
+    setSelectedCoverage(null);
     if (run) {
       setSubTab((prev) => (prev === 'history' ? 'grid' : prev));
     }
@@ -326,6 +328,17 @@ export function ResultsPage({
     if (sectorFilter !== 'all' && c.sectorName !== sectorFilter) return false;
     return true;
   });
+
+  const coverageCandidates = selectedCoverage
+    ? run.result.assignments
+        .filter((a) =>
+          a.sectorId === selectedCoverage.sectorId &&
+          a.workDate === selectedCoverage.workDate &&
+          a.assignmentType === 'work'
+        )
+        .filter((a) => !(a.shiftStart && a.shiftEnd && a.shiftStart <= selectedCoverage.slotStart && a.shiftEnd >= selectedCoverage.slotEnd))
+        .sort((a, b) => (a.shiftStart || '').localeCompare(b.shiftStart || ''))
+    : [];
 
   const coverageMetSlots = run.result.coverage.filter((c) => c.deficit === 0).length;
   const coverageMetPct =
@@ -787,7 +800,7 @@ export function ResultsPage({
               <div className="flex items-center gap-2 ml-auto">
                 <button
                   type="submit"
-                  disabled={hasPartialBreak}
+                  disabled={hasPartialBreak || (liveEditPreview?.deltaMandatory ?? 0) > 0}
                   className="px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 dark:bg-blue-700 dark:hover:bg-blue-600 disabled:opacity-40 rounded"
                 >
                   Salvar alteração
@@ -806,6 +819,11 @@ export function ResultsPage({
             {hasPartialBreak && (
               <div className="p-2 rounded border text-xs font-medium bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900 text-red-800 dark:text-red-300">
                 Informe início e fim do intervalo ou deixe ambos vazios para remover o intervalo.
+              </div>
+            )}
+            {liveEditPreview && liveEditPreview.deltaMandatory > 0 && (
+              <div className="p-2 rounded border text-xs font-medium bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900 text-red-800 dark:text-red-300">
+                Esta alteração cria uma nova violação obrigatória e não pode ser salva. Ajuste o horário ou escolha outro funcionário.
               </div>
             )}
 
@@ -969,7 +987,35 @@ export function ResultsPage({
 
         {/* TAB 2: Operational Coverage (§6.3 explicit columns) */}
         {subTab === 'coverage' && (
-          <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
+          <div className="space-y-3">
+            {selectedCoverage && (
+              <div className="mx-3 mt-3 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-sm text-amber-950 dark:text-amber-100">Corrigir cobertura — {selectedCoverage.sectorName}</div>
+                    <div className="text-xs text-amber-900 dark:text-amber-200">{selectedCoverage.dayLabel}, {selectedCoverage.workDate} · {selectedCoverage.slotStart}–{selectedCoverage.slotEnd} · faltam {selectedCoverage.deficit} funcionário(s)</div>
+                  </div>
+                  <button type="button" onClick={() => setSelectedCoverage(null)} className="text-xs font-medium text-amber-900 dark:text-amber-200 hover:underline">Fechar</button>
+                </div>
+                <p className="text-xs text-amber-900 dark:text-amber-200">Selecione alguém do mesmo setor que já trabalha neste dia. O turno abrirá na planilha para edição; confira a prévia das regras antes de salvar.</p>
+                {coverageCandidates.length > 0 ? (
+                  <div className="divide-y divide-amber-200 dark:divide-amber-900 rounded border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900">
+                    {coverageCandidates.map((candidate) => (
+                      <div key={candidate.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">{candidate.employeeName || 'Funcionário'}</div>
+                          <div className="text-xs font-mono text-slate-600 dark:text-slate-400">Turno atual: {candidate.shiftStart}–{candidate.shiftEnd}</div>
+                        </div>
+                        <button type="button" onClick={() => { const dateIndex = dates.indexOf(candidate.workDate); setWeekIndex(Math.max(0, Math.floor(dateIndex / 7))); setSubTab('grid'); setEditingCell(candidate); }} className="px-3 py-1.5 rounded bg-blue-900 hover:bg-blue-800 text-white text-xs font-semibold">Editar turno</button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 p-3 text-xs text-slate-700 dark:text-slate-300">Não há outro funcionário escalado nesse setor e dia com turno fora deste período. Para resolver, será necessário revisar a distribuição das folgas, a equipe disponível ou a quantidade mínima configurada.</div>
+                )}
+              </div>
+            )}
+            <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 sticky top-0">
                 <tr>
@@ -982,6 +1028,7 @@ export function ResultsPage({
                   <th className="py-2.5 px-3 font-semibold text-right font-mono">Em intervalo</th>
                   <th className="py-2.5 px-3 font-semibold text-right font-mono">Déficit</th>
                   <th className="py-2.5 px-3 font-semibold">Resultado</th>
+                  <th className="py-2.5 px-3 font-semibold">Ação</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1028,10 +1075,16 @@ export function ResultsPage({
                     >
                       {c.status || (c.deficit > 0 ? 'Déficit' : 'Atendido')}
                     </td>
+                    <td className="py-2 px-3">
+                      {c.deficit > 0 && (
+                        <button type="button" onClick={() => setSelectedCoverage(c)} className="whitespace-nowrap rounded px-2.5 py-1.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 dark:bg-blue-700 dark:hover:bg-blue-600">Corrigir</button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
 
