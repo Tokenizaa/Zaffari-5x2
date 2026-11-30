@@ -279,10 +279,19 @@ export default function App() {
 
   function handleChangeSectors(next: Sector[]) {
     if (dataMode === 'demo' && demoState) {
-      setDemoState({ ...demoState, sectors: next });
+      const nextEmployees = demoState.employees.map((employee) => {
+        const sector = next.find((item) => item.id === employee.sectorId);
+        return sector ? { ...employee, sectorName: sector.name } : employee;
+      });
+      setDemoState({ ...demoState, sectors: next, employees: nextEmployees });
       return;
     }
     updateRealSectorsForUnit(selectedRealUnitId, next);
+    setRealEmployees((prev) => prev.map((employee) => {
+      if (employee.unitId !== selectedRealUnitId) return employee;
+      const sector = next.find((item) => item.id === employee.sectorId);
+      return sector ? { ...employee, sectorName: sector.name } : employee;
+    }));
   }
 
   function syncRealSectorsWithImport(
