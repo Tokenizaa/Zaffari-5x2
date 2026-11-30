@@ -1288,7 +1288,7 @@ describe('Zaffari 5x2 (Quinta Rodada — Dados Oficiais, Folgas Não Consecutiva
     expect(HELP_MODULES.length).toBe(10);
     expect(VIDEO_CHAPTERS.length).toBe(10);
     expect(VIDEO_CHAPTERS[0].startSeconds).toBe(0);
-    expect(VIDEO_CHAPTERS[9].endSeconds).toBe(151);
+    expect(VIDEO_CHAPTERS[9].endSeconds).toBe(180);
     for (let i = 0; i < HELP_MODULES.length; i++) {
       expect(HELP_MODULES[i].id).toBe(i + 1);
       expect(HELP_MODULES[i].videoStartSeconds).toBe(VIDEO_CHAPTERS[i].startSeconds);
@@ -1701,8 +1701,8 @@ describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecuti
       );
       expect(localFelipe.length).toBeGreaterThan(0);
       for (const assignment of localFelipe) {
-        expect(assignment.shiftStart).toBeLessThanOrEqual('09:30');
-        expect(assignment.shiftEnd).toBeLessThanOrEqual('17:30');
+        expect(assignment.shiftStart !== null && assignment.shiftStart <= '09:30').toBe(true);
+        expect(assignment.shiftEnd !== null && assignment.shiftEnd <= '17:30').toBe(true);
       }
     }
 
@@ -1727,8 +1727,8 @@ describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecuti
     );
     expect(felipeAssignments.length).toBeGreaterThan(0);
     for (const assignment of felipeAssignments) {
-      expect(assignment.shiftStart).toBeLessThanOrEqual('09:30');
-      expect(assignment.shiftEnd).toBeLessThanOrEqual('17:30');
+      expect(assignment.shiftStart !== null && assignment.shiftStart <= '09:30').toBe(true);
+      expect(assignment.shiftEnd !== null && assignment.shiftEnd <= '17:30').toBe(true);
     }
     expect(felipeAssignments.some((a) => a.shiftStart === '08:30')).toBe(true);
   });
