@@ -13,6 +13,7 @@ import type {
   UnitOperatingHour,
   UnitSpecialDate,
 } from '../../src/types/smartshift.ts';
+import { getConstrainedShiftStart } from '../../src/engine/shiftRestrictions.ts';
 import {
   computeWorkedMinutes,
   getOperatingWindowForDate,
@@ -608,22 +609,21 @@ function solveInProcess5x2(input: OptimizerInput): OptimizerOutput {
         targetWorked = Math.min(targetWorked, emp.dailyHoursLimit * 60);
         const totalSpan = targetWorked + emp.breakMinutes;
 
-        if (win.openTime && win.closeTime) {
-          if (sMin < storeOpen) sMin = storeOpen;
-          if (sMin + totalSpan > storeClose) sMin = Math.max(storeOpen, storeClose - totalSpan);
+        const constrainedStart = getConstrainedShiftStart({
+          requestedStart: sMin,
+          totalSpan,
+          operatingOpen: storeOpen,
+          operatingClose: storeClose,
+          restriction: emp.shiftRestriction,
+          maxEndTime: emp.maxEndTime,
+        });
+        if (constrainedStart === null) {
+          infeasibilityReasons.push(
+            `${emp.fullName} (${workDate}): não existe turno compatível com a janela da unidade e a restrição individual "${emp.shiftRestriction || 'none'}" para uma jornada de ${(targetWorked / 60).toFixed(1)}h.`
+          );
+          continue;
         }
-        if (emp.shiftRestriction === 'afternoon_only' && sMin < 11 * 60) {
-          sMin = Math.max(11 * 60, storeOpen);
-        }
-        if (emp.shiftRestriction === 'morning_only' && sMin + totalSpan > 17 * 60 + 30) {
-          sMin = Math.max(storeOpen, 17 * 60 + 30 - totalSpan);
-        }
-        if (emp.shiftRestriction === 'custom_max_end' && emp.maxEndTime) {
-          const maxE = parseTimeToMinutes(emp.maxEndTime);
-          if (maxE !== null && sMin + totalSpan > maxE) {
-            sMin = Math.max(storeOpen, maxE - totalSpan);
-          }
-        }
+        sMin = constrainedStart;
 
         const shiftStart = minutesToTime(sMin);
         const shiftEnd = minutesToTime(sMin + totalSpan);

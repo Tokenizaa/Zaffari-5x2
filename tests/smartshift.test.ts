@@ -1692,12 +1692,17 @@ describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecuti
       ).toBe(false);
     }
 
+    const serverEmployees = demo.employees.map((emp) =>
+      emp.id === 'demo-emp-6'
+        ? { ...emp, habitualStart: '09:00', habitualEnd: '18:00' }
+        : emp
+    );
     const serverOut = await runOptimizationEngine({
       unitId: demo.unit.id,
       scenarioId: 'sc-demo-server',
       dates,
       sectors: demo.sectors,
-      employees: demo.employees,
+      employees: serverEmployees,
       operatingHours: demo.unit.operatingHours || [],
       specialDates: demo.unit.specialDates || [],
       laborRules: PORTARIA_2041_RULES,
@@ -1706,6 +1711,17 @@ describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecuti
     });
     expect(serverOut.metrics.mandatoryViolationsCount).toBe(0);
     expect(serverOut.generationStatus).toBe('incomplete');
+    expect(serverOut.validations.some((v) => v.ruleCode === 'EMP-RESTRICTION-MORNING')).toBe(false);
+
+    const felipeAssignments = serverOut.assignments.filter(
+      (a) => a.employeeId === 'demo-emp-6' && a.assignmentType === 'work'
+    );
+    expect(felipeAssignments.length).toBeGreaterThan(0);
+    for (const assignment of felipeAssignments) {
+      expect(assignment.shiftStart).toBeLessThanOrEqual('09:30');
+      expect(assignment.shiftEnd).toBeLessThanOrEqual('17:30');
+    }
+    expect(felipeAssignments.some((a) => a.shiftStart === '08:30')).toBe(true);
   });
 
   it('30. Matriz robusta de cenários especiais (00:00, semana parcial 10d, 36h/sem em 8h/dia, domingo incompatível e setor divergente)', () => {

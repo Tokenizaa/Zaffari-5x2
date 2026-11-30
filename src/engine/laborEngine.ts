@@ -1,3 +1,4 @@
+import { getShiftRestrictionViolation } from './shiftRestrictions';
 import type {
   Employee,
   LaborRuleVersion,
@@ -604,10 +605,13 @@ export function validateScheduleCompliance(params: {
         });
       }
       const adjE = eMin !== null && sMin !== null && eMin <= sMin ? eMin + 1440 : eMin;
-      if (
-        emp.shiftRestriction === 'morning_only' &&
-        ((sMin !== null && sMin > 9 * 60 + 30) || (adjE !== null && adjE > 17 * 60 + 30))
-      ) {
+      const restrictionViolation = getShiftRestrictionViolation(
+        emp.shiftRestriction,
+        emp.maxEndTime,
+        curr.shiftStart,
+        curr.shiftEnd
+      );
+      if (restrictionViolation) {
         validations.push({
           employeeId: emp.id,
           employeeName: emp.fullName,
@@ -615,45 +619,18 @@ export function validateScheduleCompliance(params: {
           workDate: curr.workDate,
           severity: 'mandatory_violation',
           ruleCategory: 'mandatory_operational',
-          ruleCode: 'EMP-RESTRICTION-MORNING',
-          message: `${emp.fullName} (${curr.workDate}): restrição "somente manhã" incompatível com turno ${curr.shiftStart}–${curr.shiftEnd}.`,
-          suggestedFix: 'Manter entrada até 09:30 e saída até 17:30 (ou definir horário máximo de saída personalizado).',
+          ruleCode:
+            emp.shiftRestriction === 'morning_only'
+              ? 'EMP-RESTRICTION-MORNING'
+              : emp.shiftRestriction === 'afternoon_only'
+                ? 'EMP-RESTRICTION-AFTERNOON'
+                : 'EMP-RESTRICTION-MAX-END',
+          message: `${emp.fullName} (${curr.workDate}): ${restrictionViolation} Turno gerado: ${curr.shiftStart}–${curr.shiftEnd}.`,
+          suggestedFix: 'Ajustar o turno para respeitar integralmente a restrição individual.',
           resolved: false,
         });
-      }
-      if (emp.shiftRestriction === 'afternoon_only' && sMin !== null && sMin < 11 * 60) {
-        validations.push({
-          employeeId: emp.id,
-          employeeName: emp.fullName,
-          sectorName: emp.sectorName || null,
-          workDate: curr.workDate,
-          severity: 'mandatory_violation',
-          ruleCategory: 'mandatory_operational',
-          ruleCode: 'EMP-RESTRICTION-AFTERNOON',
-          message: `${emp.fullName} (${curr.workDate}): restrição "somente tarde" incompatível com entrada às ${curr.shiftStart}.`,
-          suggestedFix: 'Ajustar entrada do turno para a partir das 11:00.',
-          resolved: false,
-        });
-      }
-      if (emp.shiftRestriction === 'custom_max_end' && emp.maxEndTime && adjE !== null) {
-        const maxEndMin = parseTimeToMinutes(emp.maxEndTime);
-        if (maxEndMin !== null && adjE > maxEndMin) {
-          validations.push({
-            employeeId: emp.id,
-            employeeName: emp.fullName,
-            sectorName: emp.sectorName || null,
-            workDate: curr.workDate,
-            severity: 'mandatory_violation',
-            ruleCategory: 'mandatory_operational',
-            ruleCode: 'EMP-RESTRICTION-MAX-END',
-            message: `${emp.fullName} (${curr.workDate}): saída ${curr.shiftEnd} excede limite individual (${emp.maxEndTime}).`,
-            suggestedFix: `Ajustar saída para no máximo ${emp.maxEndTime}.`,
-            resolved: false,
-          });
-        }
       }
 
-      // Break inside shift check
       if (curr.breakStart && curr.breakEnd && sMin !== null && eMin !== null) {
         const bsMin = parseTimeToMinutes(curr.breakStart);
         const beMin = parseTimeToMinutes(curr.breakEnd);

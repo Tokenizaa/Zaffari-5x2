@@ -13,6 +13,7 @@ import type {
   UnitOperatingHour,
   UnitSpecialDate,
 } from '../types/smartshift';
+import { getShiftRestrictionViolation } from './shiftRestrictions';
 import {
   computeWorkedMinutes,
   describeNormativeTransitionsInPeriod,
@@ -344,15 +345,10 @@ function buildShiftCandidates(
 
     const eMin = sMin + totalSpan;
 
-    // Individual restriction filter
+    // Individual restrictions are hard constraints shared with the final validator.
     const endNorm = eMin % 1440;
-    if (emp.shiftRestriction === 'morning_only' && (sMin > 9 * 60 + 30 || eMin > 17 * 60 + 30)) {
+    if (getShiftRestrictionViolation(emp.shiftRestriction, emp.maxEndTime, minutesToTime(sMin), minutesToTime(endNorm))) {
       continue;
-    }
-    if (emp.shiftRestriction === 'afternoon_only' && sMin < 11 * 60) continue;
-    if (emp.shiftRestriction === 'custom_max_end' && emp.maxEndTime) {
-      const maxE = parseTimeToMinutes(emp.maxEndTime);
-      if (maxE !== null && eMin > maxE) continue;
     }
 
     const shiftStart = minutesToTime(sMin);
@@ -828,28 +824,11 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
         );
 
         if (candidates.length === 0) {
-          const win = getOperatingWindowForDate(workDate, input.operatingHours, input.specialDates);
-          const habStartMin = parseTimeToMinutes(emp.habitualStart) ?? 480;
-          const stOpen = win.openTime ? (parseTimeToMinutes(win.openTime) ?? habStartMin) : habStartMin;
-          const sMin = Math.max(habStartMin, stOpen);
-          const fallbackWork = Math.max(240, cappedDaily || maxDaily);
-          const brk =
-            fallbackWork > 360
-              ? Math.max(emp.breakMinutes, minBreakOver6h)
-              : fallbackWork <= 240
-                ? 0
-                : Math.min(emp.breakMinutes, 15) || 15;
-          candidates = [
-            {
-              shiftStart: minutesToTime(sMin),
-              shiftEnd: minutesToTime(sMin + fallbackWork + brk),
-              breakStart: brk > 0 ? minutesToTime(sMin + Math.floor((fallbackWork + brk) / 2) - Math.floor(brk / 2)) : null,
-              breakEnd: brk > 0 ? minutesToTime(sMin + Math.floor((fallbackWork + brk) / 2) + Math.ceil(brk / 2)) : null,
-              breakMinutes: brk,
-              workedMinutes: fallbackWork,
-              isHabitual: sMin === habStartMin,
-            },
-          ];
+          preInfeasibleReasons.push(
+            `${emp.fullName} (${workDate}): nenhum turno válido atende simultaneamente à jornada, ao horário de funcionamento e às restrições individuais. A geração não criará um turno de fallback inválido.`
+          );
+          lastWorkByEmp.set(emp.id, undefined);
+          continue;
         }
 
         const prevWork = lastWorkByEmp.get(emp.id);
@@ -858,8 +837,9 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
 
         for (const cand of candidates) {
           let score = 0;
+          // Inter-shift rest is a hard constraint, not a score penalty.
           if (!respectsInterShiftRest(prevWork, cand.shiftStart, minInterShift)) {
-            score -= 100000;
+            continue;
           }
 
           // Evaluate exact 30-min sub-slot coverage improvement (ensuring breaks stagger cleanly)
@@ -892,6 +872,14 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
             bestCandScore = score;
             bestCand = cand;
           }
+        }
+
+        if (bestCandScore === -Infinity) {
+          preInfeasibleReasons.push(
+            `${emp.fullName} (${workDate}): nenhum turno candidato respeita o descanso mínimo entre jornadas.`
+          );
+          lastWorkByEmp.set(emp.id, undefined);
+          continue;
         }
 
         // Update sub-slot active counts
