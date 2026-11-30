@@ -320,8 +320,8 @@ export function ConfigPage({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="config-page min-w-0 space-y-4 sm:space-y-6">
+      <div className="flex min-w-0 flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight break-words">
             Configuração da loja
@@ -359,11 +359,12 @@ export function ConfigPage({
           <div className="font-semibold text-slate-900 dark:text-slate-100">
             Unidade em edição (alterações ficam isoladas nesta loja)
           </div>
-          <div className="text-slate-500 dark:text-slate-400">
-            {unit.commercialFormat} · {unit.city}/{unit.state} · Fonte dos horários: {unit.sourceName} ·{' '}
-            {unit.verificationStatus === 'verified_operational' ? 'Horários confirmados na operação' : 'Horários de referência — confirmar com a unidade'} ·{' '}
-            {unit.userModified ? 'Editado manualmente nesta sessão' : 'Sem edição manual'}
+          <div className="text-slate-500 dark:text-slate-400 leading-5 break-words">
+            {unit.commercialFormat} · {unit.city}/{unit.state} · Fonte: {unit.sourceName} ·{' '}
+            {unit.verificationStatus === 'verified_operational' ? 'Horários confirmados' : 'Horários de referência — confirme com a unidade'} ·{' '}
+            {unit.userModified ? 'Editado manualmente' : 'Sem edição manual'}
           </div>
+          <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">Configurações salvas automaticamente neste dispositivo.</p>
         </div>
         <select
           value={unit.id}
@@ -393,8 +394,9 @@ export function ConfigPage({
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+          <div className="w-full overflow-x-auto overscroll-x-contain rounded-md">
+            <p className="mb-2 text-[11px] text-slate-500 sm:hidden">Deslize a tabela para ver todos os horários.</p>
+            <table className="min-w-[600px] w-full text-left text-xs border-collapse">
               <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
                 <tr>
                   <th className="py-2 pr-3 font-semibold">Dia</th>
