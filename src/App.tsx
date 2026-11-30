@@ -43,6 +43,33 @@ import {
   type ImportedWorkbookBundle,
 } from './lib/spreadsheet';
 
+const UNIT_CONFIG_STORAGE_KEY = 'zaffari5x2:unit-config:v1';
+
+type PersistedUnitConfig = {
+  realUnits: Unit[];
+  selectedRealUnitId: string;
+  realSectorsByUnit: Record<string, Sector[]>;
+  laborConfig: LaborConfigState;
+};
+
+function readPersistedUnitConfig(): Partial<PersistedUnitConfig> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(UNIT_CONFIG_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<PersistedUnitConfig>;
+    return {
+      ...(Array.isArray(parsed.realUnits) ? { realUnits: parsed.realUnits } : {}),
+      ...(typeof parsed.selectedRealUnitId === 'string' ? { selectedRealUnitId: parsed.selectedRealUnitId } : {}),
+      ...(parsed.realSectorsByUnit && typeof parsed.realSectorsByUnit === 'object'
+        ? { realSectorsByUnit: parsed.realSectorsByUnit } : {}),
+      ...(parsed.laborConfig && typeof parsed.laborConfig === 'object' ? { laborConfig: parsed.laborConfig } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
 const DEFAULT_MAPPING: ColumnMapping = {
   registrationCode: '',
   fullName: '',
@@ -136,8 +163,24 @@ export default function App() {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
+  // Persiste somente configurações operacionais reais; dados de demonstração e escalas
+  // temporárias continuam isolados e não são gravados como operação da unidade.
+  useEffect(() => {
+    try {
+      const snapshot: PersistedUnitConfig = {
+        realUnits,
+        selectedRealUnitId,
+        realSectorsByUnit,
+        laborConfig,
+      };
+      window.localStorage.setItem(UNIT_CONFIG_STORAGE_KEY, JSON.stringify(snapshot));
+    } catch (error) {
+      console.error('Não foi possível salvar as configurações locais da unidade.', error);
+    }
+  }, [realUnits, selectedRealUnitId, realSectorsByUnit, laborConfig]);
+
   // Real operational state (isolated from Demo and per Unit)
-  const [realUnits, setRealUnits] = useState<Unit[]>(() => buildInitialUnits());
+  const [realUnits, setRealUnits] = useState<Unit[]>(() => readPersistedUnitConfig().realUnits || buildInitialUnits());
   const [selectedRealUnitId, setSelectedRealUnitId] = useState<string>(
     () => buildInitialUnits()[0].id
   );
@@ -159,7 +202,7 @@ export default function App() {
   } | null>(null);
 
   const [helpModuleId, setHelpModuleId] = useState<number>(1);
-  const [laborConfig, setLaborConfig] = useState<LaborConfigState>({
+  const [laborConfig, setLaborConfig] = useState<LaborConfigState>(() => readPersistedUnitConfig().laborConfig || ({
     transitionPhase: 'auto_normative',
     sundayRule: '1_in_3',
     enforceNonConsecutiveRest: true,
@@ -172,7 +215,7 @@ export default function App() {
     maxConsecutiveWorkDays: 6,
     weeklyRestDaysRequired: 2,
     customRuleValidationStatus: 'homologated',
-  });
+  }));
 
   function openHelp(moduleId?: number) {
     if (typeof moduleId === 'number') setHelpModuleId(moduleId);
