@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Zaffari 5x2 — Gerador de Escalas",
+  "short_name": "Zaffari 5x2",
+  "description": "Configuração e geração de escalas semanais 5x2 por unidade.",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f2f63",
+  "icons": [
+    { "src": "/pwa-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
