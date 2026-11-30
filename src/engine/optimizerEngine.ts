@@ -132,7 +132,7 @@ export function calculateSectorCoverage(params: {
   const results: CoverageSlotMetric[] = [];
 
   for (const sector of params.sectors) {
-    const hasConfiguredAny = sector.requirements.length > 0;
+    const hasConfiguredAny = sector.requirements.some((requirement) => requirement.minStaff > 0 || requirement.idealStaff > 0);
 
     for (const workDate of params.dates) {
       const utcDay = new Date(workDate + 'T12:00:00Z').getUTCDay();
