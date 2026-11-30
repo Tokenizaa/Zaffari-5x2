@@ -58,25 +58,10 @@ const DEFAULT_MAPPING: ColumnMapping = {
   notes: '',
 };
 
-function buildDefaultSectors(unit: Unit): Sector[] {
-  const open = unit.operatingHours?.find((h) => h.dayType === 'monday')?.openTime || '07:30';
-  const close = unit.operatingHours?.find((h) => h.dayType === 'monday')?.closeTime || '22:00';
-  const baseNames = ['Frente de Caixa', 'Açougue', 'Padaria', 'Reposição'];
-  return baseNames.map((name, idx) => ({
-    id: `sec-default-${idx + 1}`,
-    unitId: unit.id,
-    code: name.slice(0, 3).toUpperCase(),
-    name,
-    openTime: open,
-    closeTime: close,
-    active: true,
-    requirements: [
-      { dayType: 'weekday', slotStart: '08:00', slotEnd: '14:00', minStaff: 1, idealStaff: 2 },
-      { dayType: 'weekday', slotStart: '14:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-      { dayType: 'saturday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-      { dayType: 'sunday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-    ],
-  }));
+function buildDefaultSectors(_unit: Unit): Sector[] {
+  // A rede não fornece uma matriz pública e confirmada de setores/lotação por unidade.
+  // Começar vazio evita inventar setores e necessidades de pessoal para cada loja.
+  return [];
 }
 
 function buildActiveLaborRules(config: LaborConfigState): LaborRuleVersion[] {
@@ -773,6 +758,7 @@ export default function App() {
           laborConfig={laborConfig}
           onChangeLaborConfig={setLaborConfig}
           sectors={activeSectors}
+          employees={activeEmployees}
           onChangeSectors={handleChangeSectors}
           onBackToGenerate={() => setActiveTab('generate')}
           onOpenHelp={openHelp}
