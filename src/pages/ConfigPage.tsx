@@ -255,7 +255,7 @@ export function ConfigPage({
   }
 
   function handleDeleteSector(secId: string) {
-    if (sectors.length <= 1) return;
+    if (sectors.length === 0 || employees.some((employee) => employee.active && employee.unitId === unit.id && employee.sectorId === secId)) return;
     const next = sectors.filter((s) => s.id !== secId);
     onChangeSectors(next);
     if (selectedSectorId === secId) setSelectedSectorId(next[0]?.id || '');
@@ -591,11 +591,13 @@ export function ConfigPage({
               >
                 <Plus className="w-3.5 h-3.5" /> Nova faixa horária
               </button>
-              {sectors.length > 1 && (
+              {sectors.length > 0 && (
                 <button
                   type="button"
+                  disabled={activeSectorEmployees.length > 0}
                   onClick={() => handleDeleteSector(activeSector.id)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-400 border border-red-200 dark:border-red-900 rounded-md whitespace-nowrap"
+                  title={activeSectorEmployees.length > 0 ? 'Mova ou remova os funcionários deste setor antes de excluí-lo.' : 'Excluir setor'}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-400 border border-red-200 dark:border-red-900 rounded-md whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Trash2 className="w-3.5 h-3.5" /> Excluir setor
                 </button>
