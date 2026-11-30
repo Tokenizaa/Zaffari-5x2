@@ -185,6 +185,7 @@ export const HELP_MODULES: HelpModule[] = moduleContent.map((module, index) => {
   const moduleNumber = String(index + 1).padStart(2, '0');
   return {
     id: index + 1,
+    title: chapter.title,
     ...module,
     screenshotSrc: `/tutorial/modules/modulo-${moduleNumber}-${[
       'visao-geral',
