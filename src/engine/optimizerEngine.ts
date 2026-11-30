@@ -494,7 +494,8 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
             input.specialDates,
             maxDaily,
             weekPhase.minBreakMinutesForOver6h,
-            input.strategy !== 'preserve_current'
+            // Count any legally feasible alternative, even when preserving current shifts is preferred.
+            true
           );
           if (cands.length > 0) availableCount++;
         }
