@@ -835,31 +835,40 @@ export function ResultsPage({
 
         {/* TAB 1: Grid Employee x Day */}
         {subTab === 'grid' && (
-          <div className="overflow-x-auto">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-sky-500" /> Turno de trabalho</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-emerald-500" /> Folga</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-amber-500" /> Feriado / indisponível</span>
+              </div>
+              <span>Selecione um turno para editar · role horizontalmente para ver todos os dias</span>
+            </div>
             {run.result.assignments.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
                 Nenhuma alocação diária gerada. Verifique os motivos na aba Validações ou Comparativo & Explicabilidade.
               </div>
             ) : (
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
+              <div className="max-h-[680px] overflow-auto rounded-md border border-slate-200 dark:border-slate-800">
+              <table className="w-full min-w-[1120px] table-fixed text-left text-xs border-collapse">
+                <thead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
                   <tr>
-                    <th className="py-2.5 px-3 font-semibold sticky left-0 bg-slate-50 dark:bg-slate-950 z-10 min-w-[200px]">
+                    <th className="sticky left-0 top-0 z-30 w-[196px] min-w-[196px] bg-slate-50 dark:bg-slate-950 py-2.5 px-3 font-semibold border-r border-slate-200 dark:border-slate-800">
                       Funcionário
                     </th>
-                    <th className="py-2.5 px-3 font-semibold min-w-[120px]">Setor</th>
+                    <th className="sticky left-[196px] top-0 z-30 w-[128px] min-w-[128px] bg-slate-50 dark:bg-slate-950 py-2.5 px-2 font-semibold border-r border-slate-200 dark:border-slate-800">Setor</th>
                     {visibleDates.map((d) => {
                       const utcDay = new Date(d + 'T12:00:00Z').getUTCDay();
                       return (
                         <th
                           key={d}
-                          className="py-2.5 px-2.5 font-semibold font-mono tabular-nums text-center min-w-[115px]"
+                          className="py-2.5 px-1.5 font-semibold font-mono tabular-nums text-center w-[104px] min-w-[104px] bg-slate-50 dark:bg-slate-950"
                         >
                           {DAY_SHORT[utcDay]} {d.slice(8)}/{d.slice(5, 7)}
                         </th>
                       );
                     })}
-                    <th className="py-2.5 px-3 font-semibold text-right font-mono">Horas (sem)</th>
+                    <th className="py-2.5 px-2 font-semibold text-right font-mono w-[78px] min-w-[78px] bg-slate-50 dark:bg-slate-950">Horas</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -870,33 +879,33 @@ export function ResultsPage({
                     }, 0);
                     return (
                       <tr key={emp.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="py-2 px-3 sticky left-0 bg-white dark:bg-slate-900 z-10 border-r border-slate-100 dark:border-slate-800">
-                          <div className="font-medium text-slate-900 dark:text-slate-100 truncate max-w-[210px]">
+                        <td className="sticky left-0 z-10 w-[196px] min-w-[196px] py-2 px-3 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shadow-[2px_0_4px_-3px_rgba(15,23,42,0.45)]">
+                          <div className="font-medium text-slate-900 dark:text-slate-100 truncate max-w-[172px]" title={emp.fullName}>
                             {emp.fullName}
                           </div>
                           <div className="text-xs font-mono text-slate-400">
                             Mat. {emp.registrationCode}
                           </div>
                         </td>
-                        <td className="py-2 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                          {emp.sectorName || emp.sectorId}
+                        <td className="sticky left-[196px] z-10 w-[128px] min-w-[128px] py-2 px-2 text-slate-700 dark:text-slate-300 whitespace-nowrap bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
+                          <span className="block truncate" title={emp.sectorName || emp.sectorId}>{emp.sectorName || emp.sectorId}</span>
                         </td>
                         {visibleDates.map((d) => {
                           const cell = assignmentIndex.get(`${emp.id}::${d}`);
                           if (!cell) {
                             return (
-                              <td key={d} className="py-2 px-2 text-center text-slate-400">
+                              <td key={d} className="py-2 px-1 text-center text-slate-400 bg-white dark:bg-slate-900">
                                 —
                               </td>
                             );
                           }
                           const isSelected = editingCell?.id === cell.id;
                           return (
-                            <td key={d} className="py-1.5 px-1.5 text-center">
+                            <td key={d} className="py-1.5 px-1 text-center bg-white dark:bg-slate-900">
                               <button
                                 type="button"
                                 onClick={() => setEditingCell(cell)}
-                                className={`w-full px-2 py-1.5 rounded text-center transition-colors border ${
+                                className={`w-full min-h-[52px] px-1 py-1.5 rounded-md text-center transition-colors border ${
                                   isSelected
                                     ? 'border-blue-900 bg-blue-50 dark:border-blue-500 dark:bg-blue-950/60'
                                     : cell.assignmentType === 'work'
@@ -908,10 +917,10 @@ export function ResultsPage({
                               >
                                 {cell.assignmentType === 'work' ? (
                                   <div>
-                                    <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                                    <div className="font-mono tabular-nums text-[11px] font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
                                       {cell.shiftStart}–{cell.shiftEnd}
                                     </div>
-                                    <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                    <div className="mt-0.5 text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                                       Int {cell.breakStart || '--'}
                                       {cell.isManualOverride ? ' *' : ''}
                                     </div>
@@ -929,7 +938,7 @@ export function ResultsPage({
                             </td>
                           );
                         })}
-                        <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
+                        <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-900">
                           {(weekWorkedMins / 60).toFixed(1)}h
                         </td>
                       </tr>
@@ -937,6 +946,7 @@ export function ResultsPage({
                   })}
                 </tbody>
               </table>
+              </div>
             )}
           </div>
         )}
