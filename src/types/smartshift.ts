@@ -228,10 +228,13 @@ export interface ScheduleValidation {
   scenarioId?: string;
   employeeId?: string | null;
   employeeName?: string | null;
+  sectorName?: string | null;
   workDate?: string | null;
   severity: 'mandatory_violation' | 'warning' | 'pending_legal_validation';
+  ruleCategory?: 'legal' | 'mandatory_operational' | 'coverage_operational';
   ruleCode: string;
   message: string;
+  suggestedFix?: string;
   resolved: boolean;
 }
 
@@ -248,11 +251,15 @@ export interface CoverageSlotMetric {
   idealRequired: number;
   deficit: number;
   surplus: number;
-  status?: 'Atendido' | 'Déficit';
+  hasConfiguredRequirements?: boolean;
+  isClosedDay?: boolean;
+  status?: 'Atendido' | 'Déficit' | 'Não configurado' | 'Fechada';
 }
 
 export type GenerationStatus =
   | 'valid'
+  | 'incomplete'
+  | 'invalid'
   | 'valid_with_caveats'
   | 'infeasible'
   | 'insufficient_data'
@@ -274,6 +281,7 @@ export interface ExplainabilityReport {
     allocated: number;
     deficit: number;
   }>;
+  unconfiguredSectors?: string[];
   selectionCriteria: string;
   isPendingLegalValidation: boolean;
   nonConsecutiveRestEnforced?: boolean;

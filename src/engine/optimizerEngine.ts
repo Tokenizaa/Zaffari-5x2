@@ -120,52 +120,101 @@ function getSlotSamplePoints(slotStart: string, slotEnd: string): number[] {
   return pts;
 }
 
-function generateDefaultSlots(openTime: string, closeTime: string, gran: number) {
-  const s = parseTimeToMinutes(openTime) ?? 480;
-  let e = parseTimeToMinutes(closeTime) ?? 1320;
-  if (e <= s) e += 1440;
-  const slots = [];
-  for (let m = s; m < e; m += gran) {
-    slots.push({
-      dayType: 'weekday' as const,
-      slotStart: minutesToTime(m),
-      slotEnd: minutesToTime(Math.min(m + gran, e)),
-      minStaff: 1,
-      idealStaff: 1,
-    });
-  }
-  return slots;
-}
-
 export function calculateSectorCoverage(params: {
   dates: string[];
   sectors: Sector[];
   assignments: ScheduleAssignment[];
+  operatingHours?: UnitOperatingHour[];
+  specialDates?: UnitSpecialDate[];
   granularityMinutes?: 15 | 30 | 60;
 }): CoverageSlotMetric[] {
   const results: CoverageSlotMetric[] = [];
-  const gran = params.granularityMinutes || 60;
 
   for (const sector of params.sectors) {
+    const hasConfiguredAny = sector.requirements.length > 0;
+
     for (const workDate of params.dates) {
       const utcDay = new Date(workDate + 'T12:00:00Z').getUTCDay();
       const dayLabel = DAY_NAMES_PT[utcDay];
       const dayType = getSlotDayType(workDate);
 
-      const reqs = sector.requirements.filter((r) => r.dayType === dayType);
-      const effectiveReqs =
-        reqs.length > 0 ? reqs : sector.requirements.filter((r) => r.dayType === 'weekday');
-
-      const slots =
-        effectiveReqs.length > 0
-          ? effectiveReqs
-          : generateDefaultSlots(sector.openTime, sector.closeTime, gran);
-
       const dayAssignments = params.assignments.filter(
         (a) => a.sectorId === sector.id && a.workDate === workDate && a.assignmentType === 'work'
       );
 
-      for (const sl of slots) {
+      // Handle closed unit / closed holiday explicitly — never generate fake demand or fake deficits
+      if (params.operatingHours && params.operatingHours.length > 0) {
+        const win = getOperatingWindowForDate(workDate, params.operatingHours, params.specialDates);
+        if (win.isClosed) {
+          results.push({
+            sectorId: sector.id,
+            sectorName: sector.name,
+            workDate,
+            dayLabel,
+            slotStart: win.openTime || '00:00',
+            slotEnd: win.closeTime || '00:00',
+            scheduledActive: 0,
+            onBreak: 0,
+            minRequired: 0,
+            idealRequired: 0,
+            deficit: 0,
+            surplus: 0,
+            hasConfiguredRequirements: hasConfiguredAny,
+            isClosedDay: true,
+            status: 'Fechada',
+          });
+          continue;
+        }
+      }
+
+      // If no demand is configured for the sector, do NOT invent default minStaff=1
+      if (!hasConfiguredAny) {
+        results.push({
+          sectorId: sector.id,
+          sectorName: sector.name,
+          workDate,
+          dayLabel,
+          slotStart: sector.openTime || '07:30',
+          slotEnd: sector.closeTime || '22:00',
+          scheduledActive: dayAssignments.length,
+          onBreak: 0,
+          minRequired: 0,
+          idealRequired: 0,
+          deficit: 0,
+          surplus: 0,
+          hasConfiguredRequirements: false,
+          isClosedDay: false,
+          status: 'Não configurado',
+        });
+        continue;
+      }
+
+      const reqs = sector.requirements.filter((r) => r.dayType === dayType);
+      const effectiveReqs =
+        reqs.length > 0 ? reqs : sector.requirements.filter((r) => r.dayType === 'weekday');
+
+      if (effectiveReqs.length === 0) {
+        results.push({
+          sectorId: sector.id,
+          sectorName: sector.name,
+          workDate,
+          dayLabel,
+          slotStart: sector.openTime || '07:30',
+          slotEnd: sector.closeTime || '22:00',
+          scheduledActive: dayAssignments.length,
+          onBreak: 0,
+          minRequired: 0,
+          idealRequired: 0,
+          deficit: 0,
+          surplus: 0,
+          hasConfiguredRequirements: false,
+          isClosedDay: false,
+          status: 'Não configurado',
+        });
+        continue;
+      }
+
+      for (const sl of effectiveReqs) {
         const samplePoints = getSlotSamplePoints(sl.slotStart, sl.slotEnd);
 
         let worstActive = Infinity;
@@ -204,6 +253,8 @@ export function calculateSectorCoverage(params: {
           idealRequired: sl.idealStaff,
           deficit,
           surplus,
+          hasConfiguredRequirements: true,
+          isClosedDay: false,
           status: deficit > 0 ? 'Déficit' : 'Atendido',
         });
       }
@@ -242,17 +293,26 @@ function buildShiftCandidates(
     computeWorkedMinutes(emp.habitualStart, emp.habitualEnd, emp.breakMinutes) || 480,
     maxDailyAllowed
   );
-  const effectiveWork = Math.max(240, targetWork);
-  const brk = effectiveWork > 360 ? Math.max(emp.breakMinutes, minBreakOver6h) : emp.breakMinutes;
+  const effectiveWork = maxDailyAllowed <= 0 ? 0 : Math.max(240, targetWork);
+  if (effectiveWork <= 0) return [];
+  const brk =
+    effectiveWork > 360
+      ? Math.max(emp.breakMinutes, minBreakOver6h)
+      : effectiveWork <= 240
+        ? 0
+        : Math.min(emp.breakMinutes, 15) || 15;
   const totalSpan = effectiveWork + brk;
 
   const habStartMin = parseTimeToMinutes(emp.habitualStart) ?? 480;
   const startSet = new Set<number>([habStartMin]);
 
   if (allowShiftFlexibility && win.openTime && win.closeTime) {
-    // Generate valid start offsets within store operating window (every 60min)
+    // Generate valid start offsets within store operating window (every 60min, plus 30min open offset)
     for (let s = storeOpen; s + totalSpan <= storeClose; s += 60) {
       startSet.add(s % 1440);
+    }
+    if (storeOpen + totalSpan <= storeClose) {
+      startSet.add(storeOpen % 1440);
     }
     // Also align closing shift exactly to storeClose
     if (storeClose - totalSpan >= storeOpen) {
@@ -286,7 +346,9 @@ function buildShiftCandidates(
 
     // Individual restriction filter
     const endNorm = eMin % 1440;
-    if (emp.shiftRestriction === 'morning_only' && eMin > 15 * 60) continue;
+    if (emp.shiftRestriction === 'morning_only' && (sMin > 9 * 60 + 30 || eMin > 17 * 60 + 30)) {
+      continue;
+    }
     if (emp.shiftRestriction === 'afternoon_only' && sMin < 11 * 60) continue;
     if (emp.shiftRestriction === 'custom_max_end' && emp.maxEndTime) {
       const maxE = parseTimeToMinutes(emp.maxEndTime);
@@ -449,18 +511,38 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
     }
   }
 
+  // Resolve every active employee to an existing sector (by id or name) or synthesize an unconfigured one
+  const effectiveSectors: Sector[] = [...input.sectors];
   const empsBySector = new Map<string, Employee[]>();
+  const normSec = (s: string) => s.trim().toLowerCase();
   for (const emp of activeEmployees) {
-    const list = empsBySector.get(emp.sectorId) || [];
+    let targetSec = effectiveSectors.find((s) => s.id === emp.sectorId);
+    if (!targetSec && emp.sectorName) {
+      targetSec = effectiveSectors.find((s) => normSec(s.name) === normSec(emp.sectorName!));
+    }
+    if (!targetSec) {
+      targetSec = {
+        id: emp.sectorId || `sec-auto-${normSec(emp.sectorName || 'geral').replace(/[^a-z0-9]+/g, '-')}`,
+        unitId: input.unitId,
+        code: (emp.sectorName || 'GER').slice(0, 3).toUpperCase(),
+        name: emp.sectorName || emp.sectorId || 'Geral',
+        openTime: '07:30',
+        closeTime: '22:00',
+        active: true,
+        requirements: [],
+      };
+      effectiveSectors.push(targetSec);
+    }
+    const list = empsBySector.get(targetSec.id) || [];
     list.push(emp);
-    empsBySector.set(emp.sectorId, list);
+    empsBySector.set(targetSec.id, list);
   }
 
   const assignments: ScheduleAssignment[] = [];
   const deficitReasons: string[] = [...preInfeasibleReasons];
   const deficitSectors: InfeasibilityReport['deficitSectors'] = [];
 
-  for (const sector of input.sectors) {
+  for (const sector of effectiveSectors) {
     const sectorEmps = empsBySector.get(sector.id) || [];
     const maxMinRequired = Math.max(0, ...sector.requirements.map((r) => r.minStaff));
 
@@ -488,6 +570,7 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
 
     for (let w = 0; w < numWeeks; w++) {
       const weekDates = dates.slice(w * 7, (w + 1) * 7);
+      const weekPhase = getWeekTransitionPhase(weekDates, input.laborRules);
       const dayDemandScore = weekDates.map((d) => {
         const blkWin = getOperatingWindowForDate(d, input.operatingHours, input.specialDates);
         if (blkWin.isClosed) return -1000;
@@ -504,18 +587,42 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
       for (let eIdx = 0; eIdx < orderedEmps.length; eIdx++) {
         const emp = orderedEmps[eIdx];
         const empRestSet = restDayMatrix.get(emp.id)!;
+        const maxDailyEmp = emp.hasCompensationAgreement
+          ? Math.min(emp.dailyHoursLimit * 60, weekPhase.dailyLimitMinutes)
+          : Math.min(480, emp.dailyHoursLimit * 60, weekPhase.dailyLimitMinutes);
 
-        // Pre-add any closed/blocked days first
+        // Pre-add any closed, unavailable, no-Sunday OR zero-compatible-shift days
         const blockedIndices: number[] = [];
         for (let i = 0; i < weekDates.length; i++) {
           const blk = isEmployeeBlockedOnDate(emp, weekDates[i], input.operatingHours, input.specialDates);
-          if (blk.blocked) blockedIndices.push(i);
+          if (blk.blocked) {
+            blockedIndices.push(i);
+          } else {
+            const cands = buildShiftCandidates(
+              emp,
+              weekDates[i],
+              input.operatingHours,
+              input.specialDates,
+              maxDailyEmp,
+              weekPhase.minBreakMinutesForOver6h,
+              input.strategy !== 'preserve_current'
+            );
+            if (cands.length === 0) blockedIndices.push(i);
+          }
         }
 
         const prevDayWasRest =
           w === 0
             ? Boolean(input.previousPeriodLastRestByEmployee?.[emp.id])
             : empRestSet.has(dates[w * 7 - 1]);
+
+        let tailWork = 0;
+        if (w > 0) {
+          for (let k = w * 7 - 1; k >= 0; k--) {
+            if (!empRestSet.has(dates[k])) tailWork++;
+            else break;
+          }
+        }
 
         if (weekDates.length < 7) {
           // Partial week: rest on blocked days + proportional target rest, strictly non-consecutive
@@ -534,6 +641,7 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
               const prevAdjacent = i > 0 && empRestSet.has(weekDates[i - 1]);
               const nextAdjacent = i + 1 < weekDates.length && empRestSet.has(weekDates[i + 1]);
               if (prevAdjacent || nextAdjacent) continue;
+              if (w > 0 && tailWork + i > maxConsecDays) continue;
               const s = dayDemandScore[i] * (weights.coverage / 50) + dailyRestLoad[i] * 140;
               if (s < bestScore) {
                 bestScore = s;
@@ -554,13 +662,6 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
         }
 
         // Full 7-day week: pick exact 2 non-consecutive rest days
-        let tailWork = 0;
-        if (w > 0) {
-          for (let k = w * 7 - 1; k >= 0; k--) {
-            if (!empRestSet.has(dates[k])) tailWork++;
-            else break;
-          }
-        }
 
         let bestPair: [number, number] | null = null;
         let bestScore = Infinity;
@@ -698,7 +799,22 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
           .reduce((acc, a) => acc + a.workedMinutes, 0);
         const effectiveWeeklyLimit = Math.min(emp.weeklyHoursLimit * 60, weekPhase.weeklyLimitMinutes);
         const remainingWeekly = Math.max(0, effectiveWeeklyLimit - weekSoFar);
-        const cappedDaily = Math.min(maxDaily, remainingWeekly || maxDaily);
+        const dateIdx = dates.indexOf(workDate);
+        const remainingWorkDays = Math.max(
+          1,
+          currentWeekDates
+            .slice(dateIdx - weekStartIdx)
+            .filter(
+              (d) =>
+                !isEmployeeBlockedOnDate(emp, d, input.operatingHours, input.specialDates).blocked &&
+                !restDayMatrix.get(emp.id)!.has(d)
+            ).length
+        );
+        const balancedTarget =
+          effectiveWeeklyLimit < 5 * maxDaily && remainingWeekly >= remainingWorkDays * 240
+            ? Math.min(maxDaily, Math.max(240, Math.floor(remainingWeekly / remainingWorkDays / 15) * 15))
+            : maxDaily;
+        const cappedDaily = remainingWeekly <= 0 ? 0 : Math.min(balancedTarget, remainingWeekly);
 
         const allowFlex = input.strategy !== 'preserve_current';
         let candidates = buildShiftCandidates(
@@ -716,15 +832,21 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
           const habStartMin = parseTimeToMinutes(emp.habitualStart) ?? 480;
           const stOpen = win.openTime ? (parseTimeToMinutes(win.openTime) ?? habStartMin) : habStartMin;
           const sMin = Math.max(habStartMin, stOpen);
-          const brk = cappedDaily > 360 ? minBreakOver6h : emp.breakMinutes;
+          const fallbackWork = Math.max(240, cappedDaily || maxDaily);
+          const brk =
+            fallbackWork > 360
+              ? Math.max(emp.breakMinutes, minBreakOver6h)
+              : fallbackWork <= 240
+                ? 0
+                : Math.min(emp.breakMinutes, 15) || 15;
           candidates = [
             {
               shiftStart: minutesToTime(sMin),
-              shiftEnd: minutesToTime(sMin + cappedDaily + brk),
-              breakStart: brk > 0 ? minutesToTime(sMin + Math.floor((cappedDaily + brk) / 2) - Math.floor(brk / 2)) : null,
-              breakEnd: brk > 0 ? minutesToTime(sMin + Math.floor((cappedDaily + brk) / 2) + Math.ceil(brk / 2)) : null,
+              shiftEnd: minutesToTime(sMin + fallbackWork + brk),
+              breakStart: brk > 0 ? minutesToTime(sMin + Math.floor((fallbackWork + brk) / 2) - Math.floor(brk / 2)) : null,
+              breakEnd: brk > 0 ? minutesToTime(sMin + Math.floor((fallbackWork + brk) / 2) + Math.ceil(brk / 2)) : null,
               breakMinutes: brk,
-              workedMinutes: cappedDaily,
+              workedMinutes: fallbackWork,
               isHabitual: sMin === habStartMin,
             },
           ];
@@ -817,6 +939,8 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
         dates,
         sectors: [sector],
         assignments: sectorAssignments,
+        operatingHours: input.operatingHours,
+        specialDates: input.specialDates,
       });
       const defDates = Array.from(new Set(covCheck.filter((c) => c.deficit > 0).map((c) => c.workDate)));
       for (const badDate of defDates) {
@@ -842,6 +966,8 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
             dates: [badDate],
             sectors: [sector],
             assignments: sectorAssignments,
+            operatingHours: input.operatingHours,
+            specialDates: input.specialDates,
           }).reduce((acc, c) => acc + c.deficit, 0);
           if (bestDef === 0) break;
 
@@ -858,6 +984,8 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
               dates: [badDate],
               sectors: [sector],
               assignments: sectorAssignments,
+              operatingHours: input.operatingHours,
+              specialDates: input.specialDates,
             }).reduce((acc, c) => acc + c.deficit, 0);
 
             if (newDef < bestDef) {
@@ -893,6 +1021,8 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
           dates,
           sectors: [sector],
           assignments: sectorAssignments,
+          operatingHours: input.operatingHours,
+          specialDates: input.specialDates,
         });
         const currDeficitTotal = currCov.reduce((acc, c) => acc + c.deficit, 0);
         if (currDeficitTotal === 0) break;
@@ -931,13 +1061,19 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
               const backupA = { ...restA };
               const backupB = { ...workB };
 
-              restA.assignmentType = 'work';
-              restA.shiftStart = backupB.shiftStart;
-              restA.shiftEnd = backupB.shiftEnd;
-              restA.breakStart = backupB.breakStart;
-              restA.breakEnd = backupB.breakEnd;
-              restA.breakMinutes = backupB.breakMinutes;
-              restA.workedMinutes = backupB.workedMinutes;
+              const badDateMaxDaily = emp.hasCompensationAgreement
+                ? Math.min(emp.dailyHoursLimit * 60, phase.dailyLimitMinutes)
+                : Math.min(480, emp.dailyHoursLimit * 60, phase.dailyLimitMinutes);
+              const swapCandidates = buildShiftCandidates(
+                emp,
+                badDate,
+                input.operatingHours,
+                input.specialDates,
+                Math.min(badDateMaxDaily, backupB.workedMinutes || badDateMaxDaily),
+                minBreakOver6h,
+                input.strategy !== 'preserve_current'
+              );
+              if (swapCandidates.length === 0) continue;
 
               workB.assignmentType = 'rest';
               workB.shiftStart = null;
@@ -947,31 +1083,45 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
               workB.breakMinutes = 0;
               workB.workedMinutes = 0;
 
-              const newValidations = validateScheduleCompliance({
-                assignments: sectorAssignments.filter((a) => a.employeeId === emp.id),
-                employees: [emp],
-                rules: input.laborRules,
-                dates,
-                operatingHours: input.operatingHours,
-                specialDates: input.specialDates,
-                sundayRule,
-                previousPeriodLastRestByEmployee: input.previousPeriodLastRestByEmployee,
-              }).filter((v) => v.severity === 'mandatory_violation');
+              let swapSucceeded = false;
+              for (const sc of swapCandidates) {
+                restA.assignmentType = 'work';
+                restA.shiftStart = sc.shiftStart;
+                restA.shiftEnd = sc.shiftEnd;
+                restA.breakStart = sc.breakStart;
+                restA.breakEnd = sc.breakEnd;
+                restA.breakMinutes = sc.breakMinutes;
+                restA.workedMinutes = sc.workedMinutes;
 
-              const newCov = calculateSectorCoverage({
-                dates,
-                sectors: [sector],
-                assignments: sectorAssignments,
-              });
-              const newDef = newCov.reduce((acc, c) => acc + c.deficit, 0);
+                const newValidations = validateScheduleCompliance({
+                  assignments: sectorAssignments.filter((a) => a.employeeId === emp.id),
+                  employees: [emp],
+                  rules: input.laborRules,
+                  dates,
+                  operatingHours: input.operatingHours,
+                  specialDates: input.specialDates,
+                  sundayRule,
+                  previousPeriodLastRestByEmployee: input.previousPeriodLastRestByEmployee,
+                }).filter((v) => v.severity === 'mandatory_violation');
 
-              if (newValidations.length === 0 && newDef < currDeficitTotal) {
-                improved = true;
-                break;
-              } else {
-                Object.assign(restA, backupA);
-                Object.assign(workB, backupB);
+                const newCov = calculateSectorCoverage({
+                  dates,
+                  sectors: [sector],
+                  assignments: sectorAssignments,
+                  operatingHours: input.operatingHours,
+                  specialDates: input.specialDates,
+                });
+                const newDef = newCov.reduce((acc, c) => acc + c.deficit, 0);
+
+                if (newValidations.length === 0 && newDef < currDeficitTotal) {
+                  improved = true;
+                  swapSucceeded = true;
+                  break;
+                }
               }
+              if (swapSucceeded) break;
+              Object.assign(restA, backupA);
+              Object.assign(workB, backupB);
             }
             if (improved) break;
           }
@@ -1023,22 +1173,31 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
 
   const mandatoryCount = finalized.metrics.mandatoryViolationsCount;
   const hasDeficits = deficitSectors.length > 0;
+  const unconfiguredSectors = finalized.explainability.unconfiguredSectors || [];
+  const hasUnconfigured = unconfiguredSectors.length > 0;
   const hasPendingRule = finalized.metrics.pendingLegalCount > 0;
 
   let generationStatus: GenerationStatus = 'valid';
-  if (preInfeasibleReasons.length > 0 || mandatoryCount > 0 || (requireMandatoryCoverage && hasDeficits)) {
+  if (preInfeasibleReasons.length > 0 || (requireMandatoryCoverage && hasDeficits)) {
     generationStatus = 'infeasible';
-  } else if (hasPendingRule || hasDeficits) {
+  } else if (mandatoryCount > 0) {
+    generationStatus = 'invalid';
+  } else if (hasDeficits || hasUnconfigured) {
+    generationStatus = 'incomplete';
+  } else if (hasPendingRule) {
     generationStatus = 'valid_with_caveats';
   }
 
   finalized.generationStatus = generationStatus;
   finalized.status = generationStatus === 'infeasible' ? 'infeasible' : 'completed';
 
-  if (deficitReasons.length > 0 || generationStatus === 'infeasible') {
+  if (deficitReasons.length > 0 || unconfiguredSectors.length > 0 || generationStatus === 'infeasible' || generationStatus === 'invalid') {
     const conflictingConstraints: string[] = [];
     if (hasDeficits) {
       conflictingConstraints.push('Cobertura mínima operacional vs capacidade do quadro em 5x2');
+    }
+    if (hasUnconfigured) {
+      conflictingConstraints.push(`Demanda mínima não configurada nos setores: ${unconfiguredSectors.join(', ')}`);
     }
     if (mandatoryCount > 0 || preInfeasibleReasons.length > 0) {
       conflictingConstraints.push('Restrições trabalhistas obrigatórias e folgas não consecutivas (8h/dia, 11h entrejornada, 2 folgas não consecutivas)');
@@ -1048,7 +1207,12 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
     }
     finalized.infeasibilityReport = {
       feasible: generationStatus !== 'infeasible',
-      reasons: deficitReasons,
+      reasons: [
+        ...deficitReasons,
+        ...unconfiguredSectors.map(
+          (secName) => `Setor "${secName}": demanda operacional mínima não configurada; cobertura não pode ser atestada.`
+        ),
+      ],
       deficitSectors,
       conflictingConstraints,
     };
@@ -1086,6 +1250,10 @@ function buildExplainabilityReport(
           ? 'Preservação dos horários habituais de entrada/saída'
           : 'Reforço de atendimento nos horários de pico';
 
+  const unconfiguredSectors = Array.from(
+    new Set(out.coverage.filter((c) => c.status === 'Não configurado').map((c) => c.sectorName))
+  );
+
   const coverageGaps = out.coverage
     .filter((c) => c.deficit > 0)
     .map((c) => ({
@@ -1101,6 +1269,9 @@ function buildExplainabilityReport(
     ...out.validations
       .filter((v) => v.severity === 'mandatory_violation')
       .map((v) => v.message),
+    ...unconfiguredSectors.map(
+      (secName) => `Demanda operacional não configurada no setor "${secName}".`
+    ),
     ...coverageGaps.slice(0, 10).map(
       (g) => `Déficit em ${g.sectorName} (${g.workDate} ${g.slot}): ${g.allocated}/${g.required} ativos`
     ),
@@ -1120,7 +1291,7 @@ function buildExplainabilityReport(
       'Respeito a indisponibilidades justificadas e restrições individuais',
       (input.requireMandatoryCoverage ?? true)
         ? 'Cobertura mínima operacional por faixa horária (rígida)'
-        : 'Cobertura mínima operacional monitorada como ressalva',
+        : 'Cobertura mínima operacional avaliada por setor/faixa (déficit sinaliza Escala incompleta)',
     ],
     softCriteriaApplied: [
       strategyLabel,
@@ -1130,6 +1301,7 @@ function buildExplainabilityReport(
     ],
     problemsFound,
     coverageGaps,
+    unconfiguredSectors,
     selectionCriteria: strategyLabel,
     isPendingLegalValidation: out.metrics.pendingLegalCount > 0,
     nonConsecutiveRestEnforced: true,
@@ -1145,10 +1317,12 @@ function buildFailureOutput(
 ): OptimizerOutput {
   const validations: ScheduleValidation[] = report.reasons.map((msg) => ({
     severity: 'mandatory_violation',
+    ruleCategory: 'mandatory_operational',
     ruleCode:
       ruleCodeOverride ||
       (generationStatus === 'insufficient_data' ? 'INSUFFICIENT-DATA' : 'INFEASIBLE-STAFFING'),
     message: msg,
+    suggestedFix: 'Ajuste o quadro de funcionários, demanda mínima ou restrições individuais antes de gerar novamente.',
     resolved: false,
   }));
 
@@ -1192,6 +1366,8 @@ export function finalizeLocalSolution(
     dates: input.dates,
     sectors: input.sectors,
     assignments,
+    operatingHours: input.operatingHours,
+    specialDates: input.specialDates,
     granularityMinutes: 60,
   });
 
@@ -1228,7 +1404,16 @@ export function finalizeLocalSolution(
   const totalSurplusSlots = coverage.filter((c) => c.surplus > 0).length;
   const totalReqSum = coverage.reduce((acc, c) => acc + c.minRequired, 0);
   const coveredSum = coverage.reduce((acc, c) => acc + Math.min(c.scheduledActive, c.minRequired), 0);
-  const averageCoveragePct = totalReqSum > 0 ? Math.round((coveredSum / totalReqSum) * 100) : 100;
+  const unconfiguredSectorsSet = new Set(
+    coverage.filter((c) => c.status === 'Não configurado').map((c) => c.sectorName)
+  );
+  const hasConfiguredSlots = coverage.some((c) => c.hasConfiguredRequirements && !c.isClosedDay);
+  const averageCoveragePct =
+    totalReqSum > 0
+      ? Math.round((coveredSum / totalReqSum) * 100)
+      : hasConfiguredSlots
+        ? 100
+        : 0;
 
   const sundayCounts = input.employees.map((e) =>
     assignments.filter(
@@ -1260,24 +1445,46 @@ export function finalizeLocalSolution(
     }
   }
 
-  // Emit unified coverage deficit validations so UI, Excel Validacoes, and PDF stay consistent
+  // Coverage deficits & unconfigured demand are operational coverage alerts — never mandatory CLT violations
   for (const d of deficitSectorsMap.values()) {
     validations.push({
-      severity: requireMandatoryCoverage ? 'mandatory_violation' : 'warning',
+      severity: 'warning',
+      ruleCategory: 'coverage_operational',
       ruleCode: 'MIN-COVERAGE-DEFICIT',
+      sectorName: d.name,
       employeeName: d.name,
       message: `Setor "${d.name}": ${d.slots} faixa(s) abaixo da cobertura mínima (pico -${d.peak}). Estimativa para cobertura 5x2 integral: +${Math.ceil((d.peak * 7) / 5)} colaborador(es).`,
+      suggestedFix: `Escalonar turnos/intervalos ou reforçar o quadro de "${d.name}" em +${Math.ceil((d.peak * 7) / 5)} colaborador(es).`,
       resolved: false,
     });
   }
 
-  const mandatoryCount = validations.filter((v) => v.severity === 'mandatory_violation').length;
+  for (const secName of unconfiguredSectorsSet) {
+    validations.push({
+      severity: 'warning',
+      ruleCategory: 'coverage_operational',
+      ruleCode: 'COVERAGE-NOT-CONFIGURED',
+      sectorName: secName,
+      employeeName: secName,
+      message: `Setor "${secName}" não possui demanda mínima operacional configurada; cobertura não atestada.`,
+      suggestedFix: `Configure os horários e quantidades mínimas do setor "${secName}" na aba Configurações.`,
+      resolved: false,
+    });
+  }
+
+  const mandatoryCount = validations.filter(
+    (v) => v.ruleCategory !== 'coverage_operational' && v.severity === 'mandatory_violation'
+  ).length;
   const pendingLegalCount = validations.filter((v) => v.severity === 'pending_legal_validation').length;
 
   let generationStatus: GenerationStatus = 'valid';
-  if (mandatoryCount > 0 || (requireMandatoryCoverage && totalDeficitSlots > 0)) {
+  if (mandatoryCount > 0) {
+    generationStatus = 'invalid';
+  } else if (requireMandatoryCoverage && totalDeficitSlots > 0) {
     generationStatus = 'infeasible';
-  } else if (pendingLegalCount > 0 || totalDeficitSlots > 0) {
+  } else if (totalDeficitSlots > 0 || unconfiguredSectorsSet.size > 0) {
+    generationStatus = 'incomplete';
+  } else if (pendingLegalCount > 0) {
     generationStatus = 'valid_with_caveats';
   }
 
@@ -1299,11 +1506,16 @@ export function finalizeLocalSolution(
   };
 
   const infeasibilityReport: InfeasibilityReport | null =
-    deficitSectorsMap.size > 0 || mandatoryCount > 0
+    deficitSectorsMap.size > 0 || mandatoryCount > 0 || unconfiguredSectorsSet.size > 0
       ? {
           feasible: generationStatus !== 'infeasible',
           reasons: [
-            ...validations.filter((v) => v.severity === 'mandatory_violation').map((v) => v.message),
+            ...validations
+              .filter((v) => v.ruleCategory !== 'coverage_operational' && v.severity === 'mandatory_violation')
+              .map((v) => v.message),
+            ...Array.from(unconfiguredSectorsSet).map(
+              (secName) => `Setor "${secName}": demanda operacional mínima não configurada.`
+            ),
             ...Array.from(deficitSectorsMap.values()).map(
               (d) =>
                 `Setor "${d.name}": ${d.slots} faixa(s) com déficit (pico -${d.peak}). Necessário +${Math.ceil((d.peak * 7) / 5)} colaborador(es).`
@@ -1318,7 +1530,8 @@ export function finalizeLocalSolution(
           })),
           conflictingConstraints: [
             ...(deficitSectorsMap.size > 0 ? ['Cobertura mínima vs quadro disponível em 5x2'] : []),
-            ...(mandatoryCount > 0 ? ['Restrições trabalhistas obrigatórias violadas'] : []),
+            ...(unconfiguredSectorsSet.size > 0 ? ['Demanda operacional não configurada'] : []),
+            ...(mandatoryCount > 0 ? ['Restrições trabalhistas ou operacionais obrigatórias violadas'] : []),
           ],
         }
       : null;

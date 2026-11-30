@@ -426,8 +426,20 @@ describe('Zaffari 5x2 (Terceira Rodada) — Motor Local, Importação, Demo, Res
       requireMandatoryCoverage: false,
     });
 
-    expect(result.generationStatus).toBe('valid_with_caveats');
+    expect(result.generationStatus).toBe('incomplete');
     expect(result.metrics.mandatoryViolationsCount).toBe(0);
+    // All 8 employees must have strictly non-consecutive rest days
+    for (const emp of employees) {
+      const sorted = result.assignments
+        .filter((a) => a.employeeId === emp.id)
+        .sort((a, b) => a.workDate.localeCompare(b.workDate));
+      for (let i = 1; i < sorted.length; i++) {
+        const bothRest =
+          isRestAssignmentType(sorted[i - 1].assignmentType) &&
+          isRestAssignmentType(sorted[i].assignmentType);
+        expect(bothRest).toBe(false);
+      }
+    }
 
     const outExcel = await buildScheduleExcelBuffer({
       unitName: jb.name,
@@ -439,7 +451,9 @@ describe('Zaffari 5x2 (Terceira Rodada) — Motor Local, Importação, Demo, Res
       sectors,
       operatingHours: jb.operatingHours || [],
       isDemo: false,
-      generationStatusLabel: 'Solução válida com ressalvas',
+      generationStatus: result.generationStatus,
+      mandatoryViolationsCount: result.metrics.mandatoryViolationsCount,
+      generationStatusLabel: 'Escala incompleta',
     });
 
     const parsedExport = new ExcelJS.Workbook();
@@ -460,7 +474,9 @@ describe('Zaffari 5x2 (Terceira Rodada) — Motor Local, Importação, Demo, Res
       validations: result.validations,
       coverage: result.coverage,
       isDemo: false,
-      generationStatusLabel: 'Solução válida com ressalvas',
+      generationStatus: result.generationStatus,
+      mandatoryViolationsCount: result.metrics.mandatoryViolationsCount,
+      generationStatusLabel: 'Escala incompleta',
     });
     expect(outPdf.getNumberOfPages()).toBeGreaterThanOrEqual(1);
   });
@@ -598,9 +614,32 @@ describe('Zaffari 5x2 (Terceira Rodada) — Motor Local, Importação, Demo, Res
       requireMandatoryCoverage: false,
     });
 
-    // Pending legal validation rule forces valid_with_caveats instead of clean valid
+    // Pending legal validation rule is tracked; deficit on open day marks Escala incompleta
     expect(res.explainability.isPendingLegalValidation).toBe(true);
-    expect(res.generationStatus).toBe('valid_with_caveats');
+    expect(res.generationStatus).toBe('incomplete');
+
+    // When coverage IS fully met on all open slots under pending_legal_validation rule -> valid_with_caveats
+    const coveredSector: Sector = {
+      ...sector,
+      requirements: [{ dayType: 'weekday', slotStart: '09:00', slotEnd: '13:00', minStaff: 1, idealStaff: 1 }],
+    };
+    const resCovered = runLocal5x2Optimizer({
+      unitId: unit.id,
+      scenarioId: 'sc-rules-cov',
+      dates,
+      sectors: [coveredSector],
+      employees: [
+        makeEmp({ id: 'ec1', unitId: unit.id, sectorId: coveredSector.id, fullName: 'Ana Cobertura' }),
+        makeEmp({ id: 'ec2', unitId: unit.id, sectorId: coveredSector.id, fullName: 'Bia Cobertura' }),
+      ],
+      operatingHours: unit.operatingHours || [],
+      specialDates,
+      laborRules: [DEFAULT_LABOR_RULES[1]],
+      strategy: 'coverage_first',
+      requireMandatoryCoverage: false,
+    });
+    expect(resCovered.explainability.isPendingLegalValidation).toBe(true);
+    expect(resCovered.generationStatus).toBe('valid_with_caveats');
 
     // Nobody works on 2026-12-25 (closed holiday)
     const natalAssignments = res.assignments.filter((a) => a.workDate === '2026-12-25');
@@ -1099,7 +1138,8 @@ describe('Zaffari 5x2 (Quinta Rodada — Dados Oficiais, Folgas Não Consecutiva
       edited
     );
     expect(reval.validations.some((v) => v.ruleCode === 'NON-CONSECUTIVE-REST-DAYS')).toBe(true);
-    expect(reval.generationStatus).toBe('infeasible');
+    expect(reval.metrics.mandatoryViolationsCount).toBeGreaterThan(0);
+    expect(reval.generationStatus).toBe('invalid');
   });
 
   it('21. Cenário impossível com dois feriados fechados consecutivos é marcado inviável e explica folgas não consecutivas', () => {
@@ -1248,12 +1288,542 @@ describe('Zaffari 5x2 (Quinta Rodada — Dados Oficiais, Folgas Não Consecutiva
     expect(HELP_MODULES.length).toBe(10);
     expect(VIDEO_CHAPTERS.length).toBe(10);
     expect(VIDEO_CHAPTERS[0].startSeconds).toBe(0);
-    expect(VIDEO_CHAPTERS[9].endSeconds).toBe(180);
+    expect(VIDEO_CHAPTERS[9].endSeconds).toBe(151);
     for (let i = 0; i < HELP_MODULES.length; i++) {
       expect(HELP_MODULES[i].id).toBe(i + 1);
+      expect(HELP_MODULES[i].videoStartSeconds).toBe(VIDEO_CHAPTERS[i].startSeconds);
+      expect(HELP_MODULES[i].videoTimestampLabel).toBe(VIDEO_CHAPTERS[i].timestamp);
       expect(HELP_MODULES[i].screenshotSrc).toMatch(/^\/tutorial\/modules\/modulo-\d{2}-.*\.png$/);
+      if (i > 0) {
+        expect(VIDEO_CHAPTERS[i].startSeconds).toBe(VIDEO_CHAPTERS[i - 1].endSeconds);
+      }
     }
   });
 });
+
+describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecutivas, Cobertura e Bloqueio de Exportação)', () => {
+  it('25. Reprodução exata do cenário crítico (8 colaboradores modelo 21/12 a 27/12/2026): zero folgas consecutivas em ambos os motores', async () => {
+    const templateBuf = await buildStandardTemplateBuffer();
+    const bundle = await parseWorkbookArrayBuffer(templateBuf, 'Zaffari_5x2_Modelo_Importacao.xlsx');
+    const mapping = autoDetectColumnMapping(Object.keys(bundle.sheets.Funcionarios[0]));
+    const importedEmps = extractEmployeesFromRows(
+      bundle.sheets.Funcionarios,
+      mapping,
+      'Hiper Zaffari Jardim Botânico'
+    );
+    expect(importedEmps.length).toBe(8);
+
+    const jb = buildInitialUnits().find((u) => u.name.includes('Jardim Botânico'))!;
+    const dates = enumerateDates('2026-12-21', '2026-12-27');
+
+    const sectorNames = Array.from(
+      new Set([
+        ...importedEmps.map((e) => e.sectorName),
+        ...bundle.demandsImported.map((d) => d.sectorName),
+      ])
+    );
+    const sectors: Sector[] = sectorNames.map((name, i) => {
+      const importedReqs = bundle.demandsImported
+        .filter((d) => d.sectorName === name)
+        .map((d) => ({
+          dayType: d.dayType,
+          slotStart: d.slotStart,
+          slotEnd: d.slotEnd,
+          minStaff: d.minStaff,
+          idealStaff: d.idealStaff,
+        }));
+      return {
+        id: `sec-rep-${i}`,
+        unitId: jb.id,
+        code: name.slice(0, 3).toUpperCase(),
+        name,
+        openTime: '07:30',
+        closeTime: '22:30',
+        active: true,
+        requirements:
+          importedReqs.length > 0
+            ? importedReqs
+            : [{ dayType: 'weekday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 }],
+      };
+    });
+
+    const employees: Employee[] = importedEmps.map((e, i) =>
+      makeEmp({
+        id: `emp-8-${i}`,
+        unitId: jb.id,
+        sectorId: sectors.find((s) => s.name === e.sectorName)!.id,
+        sectorName: e.sectorName,
+        registrationCode: e.registrationCode,
+        fullName: e.fullName,
+        weeklyHoursLimit: e.weeklyHoursLimit,
+        habitualStart: e.habitualStart,
+        habitualEnd: e.habitualEnd,
+        breakMinutes: e.breakMinutes,
+      })
+    );
+
+    // Local frontend engine
+    const localOut = runLocal5x2Optimizer({
+      unitId: jb.id,
+      scenarioId: 'sc-repro-local',
+      dates,
+      sectors,
+      employees,
+      operatingHours: jb.operatingHours || [],
+      laborRules: PORTARIA_2041_RULES,
+      strategy: 'coverage_first',
+      requireMandatoryCoverage: false,
+    });
+
+    expect(localOut.metrics.mandatoryViolationsCount).toBe(0);
+    expect(localOut.validations.some((v) => v.ruleCode === 'NON-CONSECUTIVE-REST-DAYS')).toBe(false);
+    // Reposição (1 emp for 7 days) creates operational coverage gap -> Escala incompleta (NEVER valid, NEVER invalid)
+    expect(localOut.generationStatus).toBe('incomplete');
+
+    for (const emp of employees) {
+      const sorted = localOut.assignments
+        .filter((a) => a.employeeId === emp.id)
+        .sort((a, b) => a.workDate.localeCompare(b.workDate));
+      expect(sorted.filter((a) => a.assignmentType === 'work').length).toBe(5);
+      expect(sorted.filter((a) => isRestAssignmentType(a.assignmentType)).length).toBe(2);
+      for (let i = 1; i < sorted.length; i++) {
+        expect(
+          isRestAssignmentType(sorted[i - 1].assignmentType) &&
+            isRestAssignmentType(sorted[i].assignmentType)
+        ).toBe(false);
+      }
+    }
+
+    // Backend optimizer engine parity
+    const serverOut = await runOptimizationEngine({
+      unitId: jb.id,
+      scenarioId: 'sc-repro-server',
+      dates,
+      sectors,
+      employees,
+      operatingHours: jb.operatingHours || [],
+      laborRules: PORTARIA_2041_RULES,
+      strategy: 'coverage_first',
+      requireMandatoryCoverage: false,
+    });
+
+    expect(serverOut.metrics.mandatoryViolationsCount).toBe(0);
+    expect(serverOut.validations.some((v) => v.ruleCode === 'NON-CONSECUTIVE-REST-DAYS')).toBe(false);
+    expect(serverOut.generationStatus).toBe('incomplete');
+
+    for (const emp of employees) {
+      const sorted = serverOut.assignments
+        .filter((a) => a.employeeId === emp.id)
+        .sort((a, b) => a.workDate.localeCompare(b.workDate));
+      expect(sorted.filter((a) => a.assignmentType === 'work').length).toBe(5);
+      expect(sorted.filter((a) => isRestAssignmentType(a.assignmentType)).length).toBe(2);
+      for (let i = 1; i < sorted.length; i++) {
+        expect(
+          isRestAssignmentType(sorted[i - 1].assignmentType) &&
+            isRestAssignmentType(sorted[i].assignmentType)
+        ).toBe(false);
+      }
+    }
+  });
+
+  it('26. Todas as estratégias (7, 14, 28 e 35 dias) respeitam folgas não consecutivas e virada Dom -> Seg', () => {
+    const unit = buildInitialUnits()[0];
+    const sector: Sector = {
+      id: 'sec-strat',
+      unitId: unit.id,
+      code: 'CX',
+      name: 'Caixa',
+      openTime: '07:30',
+      closeTime: '22:30',
+      active: true,
+      requirements: [
+        { dayType: 'weekday', slotStart: '09:00', slotEnd: '17:00', minStaff: 1, idealStaff: 2 },
+        { dayType: 'saturday', slotStart: '09:00', slotEnd: '17:00', minStaff: 1, idealStaff: 2 },
+        { dayType: 'sunday', slotStart: '09:00', slotEnd: '17:00', minStaff: 1, idealStaff: 2 },
+      ],
+    };
+    const emps = [
+      makeEmp({ id: 's1', unitId: unit.id, sectorId: sector.id, fullName: 'S1', preferredRestDays: [5, 6] }),
+      makeEmp({ id: 's2', unitId: unit.id, sectorId: sector.id, fullName: 'S2', preferredRestDays: [0, 1] }),
+      makeEmp({ id: 's3', unitId: unit.id, sectorId: sector.id, fullName: 'S3', preferredRestDays: [3, 4] }),
+    ];
+
+    for (const strategy of ['coverage_first', 'fairness_first', 'preserve_current', 'peak_reinforcement'] as const) {
+      for (const endIso of ['2026-12-27', '2027-01-03', '2027-01-17', '2027-01-24']) {
+        const dates = enumerateDates('2026-12-21', endIso);
+        const out = runLocal5x2Optimizer({
+          unitId: unit.id,
+          scenarioId: `sc-${strategy}-${dates.length}`,
+          dates,
+          sectors: [sector],
+          employees: emps,
+          operatingHours: unit.operatingHours || [],
+          laborRules: PORTARIA_2041_RULES,
+          strategy,
+          requireMandatoryCoverage: false,
+          previousPeriodLastRestByEmployee: { s1: true, s2: true },
+        });
+        expect(out.validations.some((v) => v.ruleCode === 'NON-CONSECUTIVE-REST-DAYS')).toBe(false);
+        expect(out.metrics.mandatoryViolationsCount).toBe(0);
+        for (const emp of emps) {
+          const sorted = out.assignments
+            .filter((a) => a.employeeId === emp.id)
+            .sort((a, b) => a.workDate.localeCompare(b.workDate));
+          for (let i = 1; i < sorted.length; i++) {
+            expect(
+              isRestAssignmentType(sorted[i - 1].assignmentType) &&
+                isRestAssignmentType(sorted[i].assignmentType)
+            ).toBe(false);
+          }
+          if (emp.id === 's1' || emp.id === 's2') {
+            expect(isRestAssignmentType(sorted[0].assignmentType)).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it('27. Cobertura honesta: setor sem demanda configurada não inventa minStaff=1 e dia fechado não gera déficit', () => {
+    const unit = buildInitialUnits()[0];
+    const dates = enumerateDates('2026-12-21', '2026-12-27');
+    const specialDates = [
+      {
+        id: 'sp-closed-25',
+        unitId: unit.id,
+        specialDate: '2026-12-25',
+        description: 'Natal Fechado',
+        dateCategory: 'national_holiday' as const,
+        isClosed: true,
+        openTime: null,
+        closeTime: null,
+        closesNextDay: false,
+      },
+    ];
+
+    const unconfiguredSector: Sector = {
+      id: 'sec-unconf',
+      unitId: unit.id,
+      code: 'EST',
+      name: 'Estoque Sem Demanda',
+      openTime: '07:30',
+      closeTime: '22:00',
+      active: true,
+      requirements: [],
+    };
+
+    const emp = makeEmp({
+      id: 'e-unc',
+      unitId: unit.id,
+      sectorId: unconfiguredSector.id,
+      fullName: 'Lucas Estoque',
+    });
+
+    const out = runLocal5x2Optimizer({
+      unitId: unit.id,
+      scenarioId: 'sc-unconf',
+      dates,
+      sectors: [unconfiguredSector],
+      employees: [emp],
+      operatingHours: unit.operatingHours || [],
+      specialDates,
+      laborRules: PORTARIA_2041_RULES,
+      strategy: 'coverage_first',
+      requireMandatoryCoverage: false,
+    });
+
+    // Must NOT declare valid; must flag COVERAGE-NOT-CONFIGURED and Escala incompleta; closed day 2026-12-25 has Fechada and 0 deficit
+    expect(out.generationStatus).toBe('incomplete');
+    expect(out.metrics.mandatoryViolationsCount).toBe(0);
+    expect(out.validations.some((v) => v.ruleCode === 'COVERAGE-NOT-CONFIGURED')).toBe(true);
+    expect(out.coverage.some((c) => c.workDate === '2026-12-25' && c.status === 'Fechada' && c.deficit === 0)).toBe(true);
+    expect(out.coverage.some((c) => c.workDate === '2026-12-21' && c.status === 'Não configurado' && c.minRequired === 0)).toBe(true);
+    expect(out.explainability.unconfiguredSectors).toContain('Estoque Sem Demanda');
+  });
+
+  it('28. Bloqueio de exportação padrão em Escala inválida e permissão exclusiva com selo de auditoria', async () => {
+    const unit = buildInitialUnits()[0];
+    const dates = enumerateDates('2026-12-21', '2026-12-27');
+    const sector: Sector = {
+      id: 'sec-exp',
+      unitId: unit.id,
+      code: 'CX',
+      name: 'Caixa',
+      openTime: '07:30',
+      closeTime: '22:00',
+      active: true,
+      requirements: [{ dayType: 'weekday', slotStart: '08:00', slotEnd: '16:00', minStaff: 1, idealStaff: 1 }],
+    };
+    const emp = makeEmp({ id: 'exp-1', unitId: unit.id, sectorId: sector.id, fullName: 'Marcos Silva' });
+
+    const baseOut = runLocal5x2Optimizer({
+      unitId: unit.id,
+      scenarioId: 'sc-exp',
+      dates,
+      sectors: [sector],
+      employees: [emp],
+      operatingHours: unit.operatingHours || [],
+      laborRules: PORTARIA_2041_RULES,
+      strategy: 'coverage_first',
+      requireMandatoryCoverage: false,
+    });
+
+    // Force two consecutive rest days manually -> invalid
+    const sorted = baseOut.assignments.sort((a, b) => a.workDate.localeCompare(b.workDate));
+    const tampered = sorted.map((a, idx) =>
+      idx === 0 || idx === 1
+        ? {
+            ...a,
+            assignmentType: 'rest' as const,
+            shiftStart: null,
+            shiftEnd: null,
+            breakStart: null,
+            breakEnd: null,
+            breakMinutes: 0,
+            workedMinutes: 0,
+            isManualOverride: true,
+          }
+        : {
+            ...a,
+            assignmentType: 'work' as const,
+            shiftStart: '08:00',
+            shiftEnd: '17:00',
+            breakStart: '12:00',
+            breakEnd: '13:00',
+            breakMinutes: 60,
+            workedMinutes: 480,
+          }
+    );
+
+    const invalidOut = finalizeLocalSolution(
+      {
+        unitId: unit.id,
+        scenarioId: 'sc-exp',
+        dates,
+        sectors: [sector],
+        employees: [emp],
+        operatingHours: unit.operatingHours || [],
+        laborRules: PORTARIA_2041_RULES,
+        strategy: 'coverage_first',
+        requireMandatoryCoverage: false,
+      },
+      tampered
+    );
+
+    expect(invalidOut.generationStatus).toBe('invalid');
+    expect(invalidOut.metrics.mandatoryViolationsCount).toBeGreaterThan(0);
+
+    await expect(
+      buildScheduleExcelBuffer({
+        unitName: unit.name,
+        periodLabel: '2026-12-21 a 2026-12-27',
+        dates,
+        assignments: invalidOut.assignments,
+        coverage: invalidOut.coverage,
+        validations: invalidOut.validations,
+        sectors: [sector],
+        operatingHours: unit.operatingHours || [],
+        generationStatus: invalidOut.generationStatus,
+        mandatoryViolationsCount: invalidOut.metrics.mandatoryViolationsCount,
+        generationStatusLabel: 'Escala inválida',
+      })
+    ).rejects.toThrow(/bloqueada/i);
+
+    expect(() =>
+      buildSchedulePdfDoc({
+        unitName: unit.name,
+        periodLabel: '2026-12-21 a 2026-12-27',
+        dates,
+        assignments: invalidOut.assignments,
+        validations: invalidOut.validations,
+        coverage: invalidOut.coverage,
+        generationStatus: invalidOut.generationStatus,
+        mandatoryViolationsCount: invalidOut.metrics.mandatoryViolationsCount,
+        generationStatusLabel: 'Escala inválida',
+      })
+    ).toThrow(/bloqueada/i);
+
+    // Explicit audit export succeeds and stamps PROIBIDO USO OPERACIONAL
+    const auditExcel = await buildScheduleExcelBuffer({
+      unitName: unit.name,
+      periodLabel: '2026-12-21 a 2026-12-27',
+      dates,
+      assignments: invalidOut.assignments,
+      coverage: invalidOut.coverage,
+      validations: invalidOut.validations,
+      sectors: [sector],
+      operatingHours: unit.operatingHours || [],
+      generationStatus: invalidOut.generationStatus,
+      mandatoryViolationsCount: invalidOut.metrics.mandatoryViolationsCount,
+      allowInvalidAuditExport: true,
+      generationStatusLabel: 'Escala inválida',
+    });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(auditExcel);
+    expect(String(wb.getWorksheet('Escala')?.getRow(1).getCell(1).value || '')).toContain(
+      'PROIBIDO USO OPERACIONAL'
+    );
+  });
+
+  it('29. Cenário Demonstrativo completo (com Felipe morning_only 8h): zero violações obrigatórias em ambos os motores', async () => {
+    const demo = buildDemoScenarioData();
+    const dates = enumerateDates(demo.startDate, demo.endDate);
+
+    for (const strategy of ['coverage_first', 'fairness_first', 'preserve_current', 'peak_reinforcement'] as const) {
+      const localOut = runLocal5x2Optimizer({
+        unitId: demo.unit.id,
+        scenarioId: `sc-demo-local-${strategy}`,
+        dates,
+        sectors: demo.sectors,
+        employees: demo.employees,
+        operatingHours: demo.unit.operatingHours || [],
+        specialDates: demo.unit.specialDates || [],
+        laborRules: PORTARIA_2041_RULES,
+        strategy,
+        requireMandatoryCoverage: false,
+      });
+
+      expect(localOut.metrics.mandatoryViolationsCount).toBe(0);
+      expect(localOut.generationStatus).toBe('incomplete');
+      expect(
+        localOut.validations.some((v) => v.ruleCode === 'NON-CONSECUTIVE-REST-DAYS')
+      ).toBe(false);
+      expect(
+        localOut.validations.some((v) => v.ruleCode === 'EMP-RESTRICTION-MORNING')
+      ).toBe(false);
+    }
+
+    const serverOut = await runOptimizationEngine({
+      unitId: demo.unit.id,
+      scenarioId: 'sc-demo-server',
+      dates,
+      sectors: demo.sectors,
+      employees: demo.employees,
+      operatingHours: demo.unit.operatingHours || [],
+      specialDates: demo.unit.specialDates || [],
+      laborRules: PORTARIA_2041_RULES,
+      strategy: 'coverage_first',
+      requireMandatoryCoverage: false,
+    });
+    expect(serverOut.metrics.mandatoryViolationsCount).toBe(0);
+    expect(serverOut.generationStatus).toBe('incomplete');
+  });
+
+  it('30. Matriz robusta de cenários especiais (00:00, semana parcial 10d, 36h/sem em 8h/dia, domingo incompatível e setor divergente)', () => {
+    const unitMidnight = buildInitialUnits().find((u) =>
+      (u.operatingHours || []).some((h) => h.closeTime === '00:00')
+    ) || buildInitialUnits()[0];
+
+    // Unit with later Sunday opening (09:00-20:00) so custom_max_end 16:30 employee cannot work Sunday 8h+1h
+    const customHours: UnitOperatingHour[] = (unitMidnight.operatingHours || []).map((h) =>
+      h.dayType === 'sunday' ? { ...h, openTime: '09:00', closeTime: '20:00', isClosed: false } : h
+    );
+
+    const sector: Sector = {
+      id: 'sec-mat',
+      unitId: unitMidnight.id,
+      code: 'CX',
+      name: 'Frente de Caixa',
+      openTime: '08:00',
+      closeTime: '00:00',
+      active: true,
+      requirements: [
+        { dayType: 'weekday', slotStart: '09:00', slotEnd: '21:00', minStaff: 1, idealStaff: 2 },
+        { dayType: 'sunday', slotStart: '10:00', slotEnd: '18:00', minStaff: 1, idealStaff: 1 },
+      ],
+    };
+
+    const employees: Employee[] = [
+      makeEmp({
+        id: 'm-morning',
+        unitId: unitMidnight.id,
+        sectorId: sector.id,
+        fullName: 'Marcos Manhã 8h',
+        shiftRestriction: 'morning_only',
+        habitualStart: '08:00',
+        habitualEnd: '17:00',
+        breakMinutes: 60,
+      }),
+      makeEmp({
+        id: 'm-afternoon',
+        unitId: unitMidnight.id,
+        sectorId: sector.id,
+        fullName: 'Tânia Tarde',
+        shiftRestriction: 'afternoon_only',
+        habitualStart: '14:00',
+        habitualEnd: '23:00',
+        breakMinutes: 60,
+      }),
+      makeEmp({
+        id: 'm-maxend',
+        unitId: unitMidnight.id,
+        sectorId: sector.id,
+        fullName: 'Lucas Saída 16h30',
+        shiftRestriction: 'custom_max_end',
+        maxEndTime: '16:30',
+        habitualStart: '07:30',
+        habitualEnd: '16:30',
+        breakMinutes: 60,
+      }),
+      makeEmp({
+        id: 'm-36h',
+        unitId: unitMidnight.id,
+        sectorId: sector.id,
+        fullName: 'Patrícia 36h Contrato',
+        weeklyHoursLimit: 36,
+        dailyHoursLimit: 8,
+        habitualStart: '09:00',
+        habitualEnd: '18:00',
+        breakMinutes: 60,
+      }),
+      // Orphaned sectorId matched by sectorName fallback
+      makeEmp({
+        id: 'm-orphan',
+        unitId: unitMidnight.id,
+        sectorId: 'legacy-unknown-id',
+        sectorName: 'Padaria Extra',
+        fullName: 'Rafael Setor Novo',
+        habitualStart: '08:00',
+        habitualEnd: '17:00',
+        breakMinutes: 60,
+      }),
+    ];
+
+    const dates10 = enumerateDates('2026-12-21', '2026-12-30'); // 10 days (7 + 3 partial week)
+    const out = runLocal5x2Optimizer({
+      unitId: unitMidnight.id,
+      scenarioId: 'sc-matrix-10d',
+      dates: dates10,
+      sectors: [sector],
+      employees,
+      operatingHours: customHours,
+      laborRules: PORTARIA_2041_RULES,
+      strategy: 'coverage_first',
+      requireMandatoryCoverage: false,
+    });
+
+    expect(out.metrics.mandatoryViolationsCount).toBe(0);
+    // All 5 active employees must receive all 10 days (50 assignments total — nobody silently dropped)
+    expect(out.assignments.length).toBe(50);
+    // Incompatible Sunday for Lucas Saída 16h30 must be rest (cannot work 09:00-18:00)
+    const lucasSun = out.assignments.find(
+      (a) => a.employeeId === 'm-maxend' && a.workDate === '2026-12-27'
+    );
+    expect(lucasSun?.assignmentType).not.toBe('work');
+    // Zero consecutive rests anywhere across 10 days
+    for (const emp of employees) {
+      const empRows = out.assignments
+        .filter((a) => a.employeeId === emp.id)
+        .sort((a, b) => a.workDate.localeCompare(b.workDate));
+      for (let i = 1; i < empRows.length; i++) {
+        const bothRest =
+          isRestAssignmentType(empRows[i - 1].assignmentType) &&
+          isRestAssignmentType(empRows[i].assignmentType);
+        expect(bothRest).toBe(false);
+      }
+    }
+  });
+});
+
+
 
 

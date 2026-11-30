@@ -86,25 +86,67 @@ export function getActiveTransitionPhase(referenceDate: string, rules: LaborRule
   };
 }
 
+export function getWeekTransitionPhase(weekDates: string[], rules: LaborRuleVersion[]) {
+  const sorted = [...weekDates].sort();
+  if (sorted.length === 0) return getActiveTransitionPhase(new Date().toISOString().slice(0, 10), rules);
+  let strict = getActiveTransitionPhase(sorted[0], rules);
+  for (const d of sorted) {
+    const p = getActiveTransitionPhase(d, rules);
+    if (p.weeklyLimitMinutes < strict.weeklyLimitMinutes) strict = p;
+  }
+  return strict;
+}
+
+export function isRestAssignmentType(type: ScheduleAssignment['assignmentType']): boolean {
+  return type === 'rest' || type === 'holiday_off';
+}
+
+export function getOperatingWindowForDate(
+  workDate: string,
+  operatingHours: Array<{ dayType: string; isClosed: boolean; openTime: string | null; closeTime: string | null }>,
+  specialDates?: Array<{ specialDate: string; isClosed: boolean; openTime: string | null; closeTime: string | null }>
+): { isClosed: boolean; openTime: string | null; closeTime: string | null } {
+  const sp = specialDates?.find((s) => s.specialDate === workDate);
+  if (sp) {
+    return { isClosed: sp.isClosed, openTime: sp.openTime, closeTime: sp.closeTime };
+  }
+  const dayKeys = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const dayKey = dayKeys[new Date(workDate + 'T12:00:00Z').getUTCDay()];
+  const oh = operatingHours.find((h) => h.dayType === dayKey);
+  return {
+    isClosed: Boolean(oh?.isClosed),
+    openTime: oh?.openTime || null,
+    closeTime: oh?.closeTime || null,
+  };
+}
+
 export function validateScheduleCompliance(params: {
   assignments: ScheduleAssignment[];
   employees: Employee[];
   rules: LaborRuleVersion[];
   dates: string[];
+  operatingHours?: Array<{ dayType: string; isClosed: boolean; openTime: string | null; closeTime: string | null }>;
+  specialDates?: Array<{ specialDate: string; isClosed: boolean; openTime: string | null; closeTime: string | null }>;
+  sundayRule?: '1_in_3' | 'alternate' | 'none';
+  previousPeriodLastRestByEmployee?: Record<string, boolean>;
 }): ScheduleValidation[] {
   const validations: ScheduleValidation[] = [];
   const empMap = new Map(params.employees.map((e) => [e.id, e]));
+  const dayKeys = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
   const sortedDates = [...params.dates].sort();
   const refDate = sortedDates[0] || new Date().toISOString().slice(0, 10);
   const phase = getActiveTransitionPhase(refDate, params.rules);
+  const sundayRule = params.sundayRule || phase.ruleVersion?.sundayRule || '1_in_3';
 
   // Flag pending legal validation if active phase rule is not yet homologated
   if (phase.ruleVersion && phase.ruleVersion.validationStatus === 'pending_legal_validation') {
     validations.push({
       severity: 'pending_legal_validation',
+      ruleCategory: 'legal',
       ruleCode: phase.ruleVersion.ruleCode,
       message: `Regra "${phase.ruleVersion.title}" (${phase.ruleVersion.normativeSource}) encontra-se pendente de validação jurídica formal.`,
+      suggestedFix: 'Confirmar acordo ou convenção coletiva antes da homologação.',
       resolved: false,
     });
   }
@@ -122,10 +164,181 @@ export function validateScheduleCompliance(params: {
     if (!emp) continue;
     const list = [...rawList].sort((a, b) => a.workDate.localeCompare(b.workDate));
 
-    // 1. Check daily limits, break rules, and inter-shift 11h rest
+    // 0. Mandatory rule: Non-consecutive rest days (intra-week, week seams, holidays, prior period boundary)
+    if (
+      list.length > 0 &&
+      sortedDates.length > 0 &&
+      list[0].workDate === sortedDates[0] &&
+      params.previousPeriodLastRestByEmployee?.[emp.id] === true &&
+      isRestAssignmentType(list[0].assignmentType)
+    ) {
+      validations.push({
+        employeeId: emp.id,
+        employeeName: emp.fullName,
+        sectorName: emp.sectorName || null,
+        workDate: list[0].workDate,
+        severity: 'mandatory_violation',
+        ruleCategory: 'mandatory_operational',
+        ruleCode: 'NON-CONSECUTIVE-REST-DAYS',
+        message: `${emp.fullName} (${list[0].workDate}): folga no primeiro dia gera folgas consecutivas com o último dia do período anterior.`,
+        suggestedFix: 'Realocar a folga inicial para outro dia não adjacente.',
+        resolved: false,
+      });
+    }
+
     for (let i = 0; i < list.length; i++) {
       const curr = list[i];
+      if (i > 0) {
+        const prev = list[i - 1];
+        const prevMs = Date.parse(prev.workDate + 'T00:00:00Z');
+        const currMs = Date.parse(curr.workDate + 'T00:00:00Z');
+        if (
+          Math.round((currMs - prevMs) / 86400000) === 1 &&
+          isRestAssignmentType(prev.assignmentType) &&
+          isRestAssignmentType(curr.assignmentType)
+        ) {
+          validations.push({
+            employeeId: emp.id,
+            employeeName: emp.fullName,
+            sectorName: emp.sectorName || null,
+            workDate: curr.workDate,
+            severity: 'mandatory_violation',
+            ruleCategory: 'mandatory_operational',
+            ruleCode: 'NON-CONSECUTIVE-REST-DAYS',
+            message: `${emp.fullName} (${prev.workDate} e ${curr.workDate}): folgas em dias consecutivos violam a regra obrigatória de folgas não consecutivas.`,
+            suggestedFix: 'Separar as folgas com ao menos 1 dia trabalhado entre elas.',
+            resolved: false,
+          });
+        }
+      }
+
       if (curr.assignmentType !== 'work') continue;
+
+      if (params.operatingHours && params.operatingHours.length > 0) {
+        const sp = params.specialDates?.find((s) => s.specialDate === curr.workDate);
+        const utcDay = new Date(curr.workDate + 'T12:00:00Z').getUTCDay();
+        const oh = params.operatingHours.find((h) => h.dayType === dayKeys[utcDay]);
+        const isClosed = sp ? sp.isClosed : Boolean(oh?.isClosed);
+        if (isClosed) {
+          validations.push({
+            employeeId: emp.id,
+            employeeName: emp.fullName,
+            sectorName: emp.sectorName || null,
+            workDate: curr.workDate,
+            severity: 'mandatory_violation',
+            ruleCategory: 'mandatory_operational',
+            ruleCode: 'UNIT-CLOSED-SHIFT',
+            message: `${emp.fullName} (${curr.workDate}): escalado em dia em que a unidade está fechada.`,
+            suggestedFix: 'Alterar para folga/feriado e redistribuir a jornada.',
+            resolved: false,
+          });
+        }
+      }
+
+      if (emp.unavailableDates?.includes(curr.workDate)) {
+        validations.push({
+          employeeId: emp.id,
+          employeeName: emp.fullName,
+          sectorName: emp.sectorName || null,
+          workDate: curr.workDate,
+          severity: 'mandatory_violation',
+          ruleCategory: 'mandatory_operational',
+          ruleCode: 'EMP-UNAVAILABLE-DATE',
+          message: `${emp.fullName} (${curr.workDate}): escalado em data com indisponibilidade justificada.`,
+          suggestedFix: 'Alocar folga na data de indisponibilidade.',
+          resolved: false,
+        });
+      }
+
+      const sMin = parseTimeToMinutes(curr.shiftStart);
+      const eMin = parseTimeToMinutes(curr.shiftEnd);
+      const adjE = eMin !== null && sMin !== null && eMin <= sMin ? eMin + 1440 : eMin;
+      const currUtcDay = new Date(curr.workDate + 'T12:00:00Z').getUTCDay();
+      if (emp.shiftRestriction === 'no_sundays' && currUtcDay === 0) {
+        validations.push({
+          employeeId: emp.id,
+          employeeName: emp.fullName,
+          sectorName: emp.sectorName || null,
+          workDate: curr.workDate,
+          severity: 'mandatory_violation',
+          ruleCategory: 'mandatory_operational',
+          ruleCode: 'EMP-RESTRICTION-SUNDAY',
+          message: `${emp.fullName} (${curr.workDate}): possui restrição individual para trabalho aos domingos.`,
+          suggestedFix: 'Conceder folga dominical respeitando folgas não consecutivas.',
+          resolved: false,
+        });
+      }
+      if (
+        emp.shiftRestriction === 'morning_only' &&
+        ((sMin !== null && sMin > 9 * 60 + 30) || (adjE !== null && adjE > 17 * 60 + 30))
+      ) {
+        validations.push({
+          employeeId: emp.id,
+          employeeName: emp.fullName,
+          sectorName: emp.sectorName || null,
+          workDate: curr.workDate,
+          severity: 'mandatory_violation',
+          ruleCategory: 'mandatory_operational',
+          ruleCode: 'EMP-RESTRICTION-MORNING',
+          message: `${emp.fullName} (${curr.workDate}): restrição "somente manhã" incompatível com turno ${curr.shiftStart}–${curr.shiftEnd}.`,
+          suggestedFix: 'Manter entrada até 09:30 e saída até 17:30.',
+          resolved: false,
+        });
+      }
+      if (emp.shiftRestriction === 'afternoon_only' && sMin !== null && sMin < 11 * 60) {
+        validations.push({
+          employeeId: emp.id,
+          employeeName: emp.fullName,
+          sectorName: emp.sectorName || null,
+          workDate: curr.workDate,
+          severity: 'mandatory_violation',
+          ruleCategory: 'mandatory_operational',
+          ruleCode: 'EMP-RESTRICTION-AFTERNOON',
+          message: `${emp.fullName} (${curr.workDate}): restrição "somente tarde" incompatível com entrada às ${curr.shiftStart}.`,
+          suggestedFix: 'Ajustar entrada para a partir das 11:00.',
+          resolved: false,
+        });
+      }
+      if (emp.shiftRestriction === 'custom_max_end' && emp.maxEndTime && adjE !== null) {
+        const maxEndMin = parseTimeToMinutes(emp.maxEndTime);
+        if (maxEndMin !== null && adjE > maxEndMin) {
+          validations.push({
+            employeeId: emp.id,
+            employeeName: emp.fullName,
+            sectorName: emp.sectorName || null,
+            workDate: curr.workDate,
+            severity: 'mandatory_violation',
+            ruleCategory: 'mandatory_operational',
+            ruleCode: 'EMP-RESTRICTION-MAX-END',
+            message: `${emp.fullName} (${curr.workDate}): saída ${curr.shiftEnd} excede limite individual (${emp.maxEndTime}).`,
+            suggestedFix: `Ajustar saída para no máximo ${emp.maxEndTime}.`,
+            resolved: false,
+          });
+        }
+      }
+      if (curr.breakStart && curr.breakEnd && sMin !== null && eMin !== null) {
+        const bsMin = parseTimeToMinutes(curr.breakStart);
+        const beMin = parseTimeToMinutes(curr.breakEnd);
+        const adjEnd = eMin <= sMin ? eMin + 1440 : eMin;
+        if (bsMin !== null && beMin !== null) {
+          const adjBs = bsMin < sMin ? bsMin + 1440 : bsMin;
+          const adjBe = beMin <= adjBs ? beMin + 1440 : beMin;
+          if (adjBs <= sMin || adjBe >= adjEnd) {
+            validations.push({
+              employeeId: emp.id,
+              employeeName: emp.fullName,
+              sectorName: emp.sectorName || null,
+              workDate: curr.workDate,
+              severity: 'mandatory_violation',
+              ruleCategory: 'legal',
+              ruleCode: 'BREAK-OUTSIDE-SHIFT',
+              message: `${emp.fullName} (${curr.workDate}): intervalo ${curr.breakStart}–${curr.breakEnd} fora do turno.`,
+              suggestedFix: 'Posicionar o intervalo dentro do turno.',
+              resolved: false,
+            });
+          }
+        }
+      }
 
       const worked = computeWorkedMinutes(curr.shiftStart, curr.shiftEnd, curr.breakMinutes);
       const maxDaily = emp.dailyHoursLimit * 60;
@@ -135,20 +348,26 @@ export function validateScheduleCompliance(params: {
         validations.push({
           employeeId: emp.id,
           employeeName: emp.fullName,
+          sectorName: emp.sectorName || null,
           workDate: curr.workDate,
           severity: 'mandatory_violation',
+          ruleCategory: 'legal',
           ruleCode: 'CLT-MAX-DAILY-8H',
           message: `Jornada de ${(worked / 60).toFixed(2)}h excede 8h diárias sem instrumento legal de compensação cadastrado para ${emp.fullName}.`,
+          suggestedFix: 'Reduzir duração trabalhada para no máximo 8h/dia.',
           resolved: false,
         });
       } else if (worked > maxDaily) {
         validations.push({
           employeeId: emp.id,
           employeeName: emp.fullName,
+          sectorName: emp.sectorName || null,
           workDate: curr.workDate,
           severity: 'mandatory_violation',
+          ruleCategory: 'legal',
           ruleCode: 'CONTRACT-DAILY-LIMIT',
           message: `Jornada de ${(worked / 60).toFixed(2)}h excede o limite contratual diário de ${emp.dailyHoursLimit}h.`,
+          suggestedFix: 'Reduzir o turno para respeitar o limite diário contratual.',
           resolved: false,
         });
       }
@@ -158,20 +377,26 @@ export function validateScheduleCompliance(params: {
         validations.push({
           employeeId: emp.id,
           employeeName: emp.fullName,
+          sectorName: emp.sectorName || null,
           workDate: curr.workDate,
           severity: 'mandatory_violation',
+          ruleCategory: 'legal',
           ruleCode: 'CLT-ART71-BREAK',
           message: `Intervalo intrajornada de ${curr.breakMinutes}min é inferior ao mínimo de 60min para jornada acima de 6h.`,
+          suggestedFix: 'Garantir ao menos 60min de intervalo.',
           resolved: false,
         });
       } else if (worked > 240 && worked <= 360 && curr.breakMinutes < 15) {
         validations.push({
           employeeId: emp.id,
           employeeName: emp.fullName,
+          sectorName: emp.sectorName || null,
           workDate: curr.workDate,
           severity: 'mandatory_violation',
+          ruleCategory: 'legal',
           ruleCode: 'CLT-ART71-BREAK-15',
           message: `Intervalo intrajornada inferior a 15min para jornada entre 4h e 6h.`,
+          suggestedFix: 'Garantir ao menos 15min de intervalo.',
           resolved: false,
         });
       }
@@ -193,10 +418,13 @@ export function validateScheduleCompliance(params: {
               validations.push({
                 employeeId: emp.id,
                 employeeName: emp.fullName,
+                sectorName: emp.sectorName || null,
                 workDate: curr.workDate,
                 severity: 'mandatory_violation',
+                ruleCategory: 'legal',
                 ruleCode: 'CLT-ART66-INTERSHIFT-11H',
                 message: `Descanso entrejornadas de ${(restMinutes / 60).toFixed(1)}h é inferior às 11h obrigatórias (Art. 66 CLT).`,
+                suggestedFix: 'Aumentar intervalo entre a saída anterior e a entrada atual para >= 11h.',
                 resolved: false,
               });
             }
@@ -209,22 +437,29 @@ export function validateScheduleCompliance(params: {
     for (let start = 0; start < list.length; start += 7) {
       const week = list.slice(start, start + 7);
       if (week.length < 7) continue;
+      const weekPhase = getWeekTransitionPhase(
+        week.map((w) => w.workDate),
+        params.rules
+      );
       const workDays = week.filter((w) => w.assignmentType === 'work');
-      const restDays = week.filter((w) => w.assignmentType === 'rest' || w.assignmentType === 'holiday_off');
+      const restDays = week.filter((w) => isRestAssignmentType(w.assignmentType));
       const weeklyWorked = workDays.reduce(
         (acc, w) => acc + computeWorkedMinutes(w.shiftStart, w.shiftEnd, w.breakMinutes),
         0
       );
 
-      const effectiveWeeklyLimit = Math.min(emp.weeklyHoursLimit * 60, phase.weeklyLimitMinutes);
+      const effectiveWeeklyLimit = Math.min(emp.weeklyHoursLimit * 60, weekPhase.weeklyLimitMinutes);
       if (weeklyWorked > effectiveWeeklyLimit) {
         validations.push({
           employeeId: emp.id,
           employeeName: emp.fullName,
+          sectorName: emp.sectorName || null,
           workDate: week[0].workDate,
           severity: 'mandatory_violation',
+          ruleCategory: 'legal',
           ruleCode: 'WEEKLY-HOURS-LIMIT',
           message: `Carga semanal planejada de ${(weeklyWorked / 60).toFixed(1)}h excede o limite de ${(effectiveWeeklyLimit / 60).toFixed(1)}h para ${emp.fullName}.`,
+          suggestedFix: 'Reduzir carga horária semanal.',
           resolved: false,
         });
       }
@@ -233,10 +468,13 @@ export function validateScheduleCompliance(params: {
         validations.push({
           employeeId: emp.id,
           employeeName: emp.fullName,
+          sectorName: emp.sectorName || null,
           workDate: week[0].workDate,
           severity: 'mandatory_violation',
+          ruleCategory: 'legal',
           ruleCode: '5X2-TWO-REST-DAYS',
           message: `Escala 5x2 exige 2 dias de descanso semanal; ${emp.fullName} possui apenas ${restDays.length} folga(s) na semana iniciada em ${week[0].workDate}.`,
+          suggestedFix: 'Garantir exatamente 2 folgas não consecutivas na semana.',
           resolved: false,
         });
       }
@@ -251,10 +489,13 @@ export function validateScheduleCompliance(params: {
           validations.push({
             employeeId: emp.id,
             employeeName: emp.fullName,
+            sectorName: emp.sectorName || null,
             workDate: d.workDate,
             severity: 'mandatory_violation',
+            ruleCategory: 'legal',
             ruleCode: 'MAX-CONSECUTIVE-6-DAYS',
             message: `${emp.fullName} excede 6 dias consecutivos de trabalho em ${d.workDate}.`,
+            suggestedFix: 'Intercalar folga antes do 7º dia consecutivo.',
             resolved: false,
           });
         }
@@ -263,21 +504,27 @@ export function validateScheduleCompliance(params: {
       }
     }
 
-    // 4. Commercial Sunday rule (at least 1 Sunday rest every 3 weeks)
-    const sundays = list.filter((d) => new Date(d.workDate + 'T12:00:00Z').getUTCDay() === 0);
-    if (sundays.length >= 3) {
-      for (let i = 0; i <= sundays.length - 3; i++) {
-        const window3 = sundays.slice(i, i + 3);
-        if (window3.every((s) => s.assignmentType === 'work')) {
-          validations.push({
-            employeeId: emp.id,
-            employeeName: emp.fullName,
-            workDate: window3[2].workDate,
-            severity: 'mandatory_violation',
-            ruleCode: 'SUNDAY-1-IN-3-COMMERCE',
-            message: `${emp.fullName} escalado em 3 domingos seguidos sem folga dominical (regra do comércio 1 a cada 3 semanas).`,
-            resolved: false,
-          });
+    // 4. Commercial Sunday rule (at least 1 Sunday rest every 3 weeks or alternate)
+    if (sundayRule !== 'none') {
+      const sundays = list.filter((d) => new Date(d.workDate + 'T12:00:00Z').getUTCDay() === 0);
+      const maxSundaysConsecutive = sundayRule === 'alternate' ? 1 : 2;
+      if (sundays.length > maxSundaysConsecutive) {
+        for (let i = 0; i <= sundays.length - (maxSundaysConsecutive + 1); i++) {
+          const window3 = sundays.slice(i, i + maxSundaysConsecutive + 1);
+          if (window3.every((s) => s.assignmentType === 'work')) {
+            validations.push({
+              employeeId: emp.id,
+              employeeName: emp.fullName,
+              sectorName: emp.sectorName || null,
+              workDate: window3[window3.length - 1].workDate,
+              severity: 'mandatory_violation',
+              ruleCategory: 'legal',
+              ruleCode: 'SUNDAY-1-IN-3-COMMERCE',
+              message: `${emp.fullName} escalado em ${window3.length} domingos seguidos sem folga dominical (regra do comércio).`,
+              suggestedFix: 'Conceder folga em um dos domingos do período.',
+              resolved: false,
+            });
+          }
         }
       }
     }

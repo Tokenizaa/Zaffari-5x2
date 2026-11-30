@@ -72,10 +72,10 @@ export function Layout({
             </div>
             {!isCompact && (
               <div className="min-w-0">
-                <div className="font-display font-bold text-sm text-slate-900 dark:text-slate-100 leading-tight whitespace-nowrap truncate">
+                <div className="font-display font-bold text-base text-slate-900 dark:text-slate-100 leading-tight whitespace-nowrap truncate">
                   Zaffari 5x2
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight whitespace-nowrap truncate">
+                <div className="text-xs text-slate-500 dark:text-slate-400 leading-tight whitespace-nowrap truncate">
                   Conversor 6x1 → 5x2
                 </div>
               </div>
@@ -191,8 +191,8 @@ export function Layout({
           </button>
 
           {!isCompact && (
-            <div className="px-2.5 pt-1 text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
-              <div className="font-mono tabular-nums">Zaffari 5x2 · v3.0</div>
+            <div className="px-2.5 pt-1 text-xs text-slate-500 dark:text-slate-400 space-y-0.5">
+              <div className="font-mono tabular-nums">Zaffari 5x2 · v3.1</div>
               <div>Modo local em memória</div>
             </div>
           )}
@@ -206,7 +206,7 @@ export function Layout({
       {/* Desktop Fixed Sidebar */}
       <aside
         className={`hidden lg:block shrink-0 sticky top-0 h-screen transition-all duration-150 ${
-          collapsed ? 'w-16' : 'w-64'
+          collapsed ? 'w-16' : 'w-72'
         }`}
       >
         {renderSidebarInner(false)}

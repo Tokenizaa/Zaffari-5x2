@@ -44,6 +44,10 @@ export function getGenerationStatusLabel(status: GenerationStatus): string {
       return 'Solução válida';
     case 'valid_with_caveats':
       return 'Solução válida com ressalvas';
+    case 'incomplete':
+      return 'Escala incompleta';
+    case 'invalid':
+      return 'Escala inválida';
     case 'infeasible':
       return 'Solução inviável';
     case 'insufficient_data':
@@ -71,6 +75,7 @@ export function ResultsPage({
   const [onlyDeficits, setOnlyDeficits] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [editingCell, setEditingCell] = useState<ScheduleAssignment | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
@@ -165,6 +170,7 @@ export function ResultsPage({
     const reval = finalizeLocalSolution(run.input, nextAssignments);
     const empMandatory = reval.validations.filter(
       (v) =>
+        v.ruleCategory !== 'coverage_operational' &&
         v.severity === 'mandatory_violation' &&
         (v.employeeId === editingCell.employeeId || !v.employeeId)
     );
@@ -210,17 +216,20 @@ export function ResultsPage({
   }
 
   const mandatoryViolations = run.result.validations.filter(
-    (v) => v.severity === 'mandatory_violation' && !v.resolved
+    (v) => v.ruleCategory !== 'coverage_operational' && v.severity === 'mandatory_violation' && !v.resolved
   );
   const pendingLegalValidations = run.result.validations.filter(
     (v) => v.severity === 'pending_legal_validation'
   );
   const statusLabel = getGenerationStatusLabel(run.generationStatus);
   const hasExportableRows = run.result.assignments.length > 0;
+  const isInvalidScale =
+    run.generationStatus === 'invalid' || mandatoryViolations.length > 0;
   const periodLabel = `${run.startDate} a ${run.endDate}`;
 
-  async function handleExportExcel() {
+  async function handleExportExcel(allowInvalidAudit = false) {
     if (!run || !hasExportableRows) return;
+    setExportError(null);
     setExporting(true);
     setExportOpen(false);
     try {
@@ -234,29 +243,42 @@ export function ResultsPage({
         sectors: run.input.sectors,
         operatingHours: run.input.operatingHours,
         isDemo: run.dataMode === 'demo',
+        generationStatus: run.generationStatus,
+        mandatoryViolationsCount: mandatoryViolations.length,
+        allowInvalidAuditExport: allowInvalidAudit,
         generationStatusLabel: statusLabel,
         ruleSummary: run.result.explainability.respectedJourneysSummary,
         strategyLabel: run.result.explainability.selectionCriteria,
         infeasibilityReasons: run.result.infeasibilityReport?.reasons,
       });
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Falha ao gerar arquivo Excel.');
     } finally {
       setExporting(false);
     }
   }
 
-  function handleExportPdf() {
+  function handleExportPdf(allowInvalidAudit = false) {
     if (!run || !hasExportableRows) return;
+    setExportError(null);
     setExportOpen(false);
-    exportScheduleToPdf({
-      unitName: run.unitName,
-      periodLabel,
-      dates: run.input.dates,
-      assignments: run.result.assignments,
-      validations: run.result.validations,
-      coverage: run.result.coverage,
-      isDemo: run.dataMode === 'demo',
-      generationStatusLabel: statusLabel,
-    });
+    try {
+      exportScheduleToPdf({
+        unitName: run.unitName,
+        periodLabel,
+        dates: run.input.dates,
+        assignments: run.result.assignments,
+        validations: run.result.validations,
+        coverage: run.result.coverage,
+        isDemo: run.dataMode === 'demo',
+        generationStatus: run.generationStatus,
+        mandatoryViolationsCount: mandatoryViolations.length,
+        allowInvalidAuditExport: allowInvalidAudit,
+        generationStatusLabel: statusLabel,
+      });
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Falha ao gerar arquivo PDF.');
+    }
   }
 
   const hasPartialBreak =
@@ -369,56 +391,117 @@ export function ResultsPage({
           </button>
 
           {exportOpen && hasExportableRows && (
-            <div className="absolute right-0 mt-1.5 w-52 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-lg py-1 z-30">
-              <button
-                type="button"
-                onClick={handleExportPdf}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-left"
-              >
-                <FileText className="w-4 h-4 text-red-700 dark:text-red-400 shrink-0" />
-                Baixar em PDF
-              </button>
-              <button
-                type="button"
-                onClick={handleExportExcel}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-left"
-              >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                Baixar em Excel
-              </button>
+            <div className="absolute right-0 mt-1.5 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-lg py-1.5 z-30">
+              {isInvalidScale ? (
+                <div className="px-3.5 py-2 space-y-2">
+                  <div className="text-xs font-semibold text-red-700 dark:text-red-400">
+                    Exportação operacional bloqueada ({statusLabel})
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-snug">
+                    Escalas com folgas consecutivas ou violação obrigatória exigem correção antes do uso em loja. Se desejar, gere apenas uma via marcada para auditoria:
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleExportPdf(true)}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 text-xs font-semibold text-red-800 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 rounded hover:bg-red-100 text-left"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" />
+                    Exportar PDF apenas p/ Auditoria
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportExcel(true)}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 text-xs font-semibold text-red-800 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 rounded hover:bg-red-100 text-left"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                    Exportar Excel apenas p/ Auditoria
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleExportPdf(false)}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-left"
+                  >
+                    <FileText className="w-4 h-4 text-red-700 dark:text-red-400 shrink-0" />
+                    Baixar em PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportExcel(false)}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-left"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                    Baixar em Excel
+                  </button>
+                </>
+              )}
             </div>
           )}
           </div>
         </div>
       </div>
 
+      {exportError && (
+        <div className="flex items-center justify-between gap-3 p-3.5 text-xs text-red-900 dark:text-red-200 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-md">
+          <span>{exportError}</span>
+          <button
+            type="button"
+            onClick={() => setExportError(null)}
+            className="text-red-700 dark:text-red-300 hover:underline font-semibold"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
+
       {/* Explicit Generation Status Banner */}
       {run.generationStatus === 'valid' && (
         <div className="flex items-start gap-2.5 p-3.5 text-xs text-emerald-900 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 rounded-md">
           <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
-            <strong>{statusLabel}:</strong> todas as restrições trabalhistas obrigatórias e a cobertura mínima operacional foram atendidas no período.
+            <strong>{statusLabel}:</strong> todas as restrições trabalhistas obrigatórias (incluindo folgas não consecutivas) e a cobertura mínima operacional foram atendidas no período.
           </div>
         </div>
       )}
 
-      {run.generationStatus === 'valid_with_caveats' && (
+      {(run.generationStatus === 'valid_with_caveats' || run.generationStatus === 'incomplete') && (
         <div className="flex items-start gap-2.5 p-3.5 text-xs text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md">
           <Info className="w-4 h-4 shrink-0 mt-0.5" />
           <div className="space-y-1">
             <div>
-              <strong>{statusLabel}:</strong> escala matematicamente gerada sem violações operacionais diretas, porém com pontos de atenção registrados:
+              <strong>{statusLabel}:</strong>{' '}
+              {run.generationStatus === 'incomplete'
+                ? 'todas as regras trabalhistas obrigatórias e folgas não consecutivas foram respeitadas, porém há lacunas de cobertura operacional ou setores sem demanda configurada:'
+                : 'escala gerada sem violações operacionais diretas, porém com regra trabalhista pendente de validação jurídica:'}
             </div>
             {pendingLegalValidations.length > 0 && (
               <div>
                 • Regra trabalhista selecionada marcada como <strong>pendente de validação jurídica</strong> (não representa homologação definitiva).
               </div>
             )}
-            {run.result.metrics.totalDeficitSlots > 0 && (
+            {(run.result.explainability.unconfiguredSectors?.length || 0) > 0 && (
               <div>
-                • Existem <strong>{run.result.metrics.totalDeficitSlots}</strong> faixa(s) horária(s) com cobertura abaixo do mínimo configurado.
+                • Setor(es) sem demanda mínima configurada:{' '}
+                <strong>{run.result.explainability.unconfiguredSectors?.join(', ')}</strong>. Configure em Configurações para validar cobertura.
               </div>
             )}
+            {run.result.metrics.totalDeficitSlots > 0 && (
+              <div>
+                • Existem <strong>{run.result.metrics.totalDeficitSlots}</strong> faixa(s) horária(s) com cobertura abaixo do mínimo configurado (ver aba Cobertura).
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {run.generationStatus === 'invalid' && (
+        <div className="flex items-start gap-2.5 p-3.5 text-xs text-red-900 dark:text-red-200 bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-900 rounded-md">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <strong>{statusLabel} — PROIBIDO USO OPERACIONAL:</strong>{' '}
+            foram detectadas <strong>{mandatoryViolations.length}</strong> violação(ões) obrigatória(s) (como folgas consecutivas ou intervalo entrejornada &lt; 11h). A exportação padrão para loja foi bloqueada até a correção na grade.
           </div>
         </div>
       )}
@@ -431,9 +514,7 @@ export function ResultsPage({
           <div>
             <strong>{statusLabel}:</strong>{' '}
             {run.result.infeasibilityReport?.reasons[0] ||
-              'Existem conflitos rígidos de cobertura ou regras trabalhistas. Revise as abas Cobertura, Comparativo & Explicabilidade ou Validações.'}{' '}
-            {hasExportableRows &&
-              'O rascunho atual pode ser ajustado manualmente clicando nas células ou exportado com indicação explícita de inviabilidade para auditoria.'}
+              'Existem conflitos rígidos de cobertura ou regras trabalhistas. Revise as abas Cobertura, Comparativo & Explicabilidade ou Validações.'}
           </div>
         </div>
       )}
@@ -441,12 +522,12 @@ export function ResultsPage({
       {/* Summary KPI Strip (Etapa 3) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Situação</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Situação</div>
           <div
             className={`text-sm font-bold mt-0.5 ${
               run.generationStatus === 'valid'
                 ? 'text-emerald-700 dark:text-emerald-400'
-                : run.generationStatus === 'valid_with_caveats'
+                : run.generationStatus === 'valid_with_caveats' || run.generationStatus === 'incomplete'
                   ? 'text-amber-700 dark:text-amber-400'
                   : 'text-red-700 dark:text-red-400'
             }`}
@@ -455,50 +536,50 @@ export function ResultsPage({
           </div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Funcionários</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Funcionários</div>
           <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
             {run.employeeCount}
           </div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Horas planejadas</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Horas planejadas</div>
           <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
             {run.result.metrics.totalPlannedHours}h
           </div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Folgas distribuídas</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Folgas distribuídas</div>
           <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
             {run.result.metrics.restDaysDistributedCount ?? run.result.explainability.totalRestDays}
           </div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Domingos trabalhados</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Domingos trabalhados</div>
           <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
             {run.result.metrics.sundaysWorkedCount ?? 0}
           </div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Cobertura mín.</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Cobertura mín.</div>
           <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
             {coverageMetPct}%
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
             {run.result.metrics.totalDeficitSlots} déficit(s)
           </div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Pref. / Turnos alt.</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Pref. / Turnos alt.</div>
           <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
             {run.result.metrics.unmetPreferencesCount ?? 0}
             <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
               {' '}/ {run.result.metrics.shiftChangesCount}
             </span>
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">não atend. / alter.</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">não atend. / alter.</div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Violações rígidas</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Violações rígidas</div>
           <div
             className={`font-mono tabular-nums text-xl font-bold mt-0.5 ${
               mandatoryViolations.length > 0
@@ -619,13 +700,13 @@ export function ResultsPage({
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
                   Ajuste manual: {editingCell.employeeName} ({editingCell.workDate})
                 </div>
-                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                <div className="text-xs text-slate-600 dark:text-slate-400">
                   Revalidação imediata de 8h/dia, 11h entrejornada, intervalo, folgas e cobertura.
                 </div>
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   Situação
                 </label>
                 <select
@@ -652,7 +733,7 @@ export function ResultsPage({
               {editingCell.assignmentType === 'work' && (
                 <>
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                       Entrada
                     </label>
                     <input
@@ -663,7 +744,7 @@ export function ResultsPage({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                       Saída
                     </label>
                     <input
@@ -674,7 +755,7 @@ export function ResultsPage({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                       Int. Início
                     </label>
                     <input
@@ -685,7 +766,7 @@ export function ResultsPage({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                       Int. Fim
                     </label>
                     <input
@@ -718,14 +799,14 @@ export function ResultsPage({
             </div>
 
             {hasPartialBreak && (
-              <div className="p-2 rounded border text-[11px] font-medium bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900 text-red-800 dark:text-red-300">
+              <div className="p-2 rounded border text-xs font-medium bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900 text-red-800 dark:text-red-300">
                 Informe início e fim do intervalo ou deixe ambos vazios para remover o intervalo.
               </div>
             )}
 
             {liveEditPreview && !hasPartialBreak && (
               <div
-                className={`p-2 rounded border text-[11px] font-medium ${
+                className={`p-2 rounded border text-xs font-medium ${
                   liveEditPreview.empViolations.length > 0 || liveEditPreview.deltaMandatory > 0
                     ? 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900 text-red-800 dark:text-red-300'
                     : 'bg-white/80 dark:bg-slate-900 border-blue-200 dark:border-blue-800 text-slate-700 dark:text-slate-300'
@@ -793,7 +874,7 @@ export function ResultsPage({
                           <div className="font-medium text-slate-900 dark:text-slate-100 truncate max-w-[210px]">
                             {emp.fullName}
                           </div>
-                          <div className="text-[11px] font-mono text-slate-400">
+                          <div className="text-xs font-mono text-slate-400">
                             Mat. {emp.registrationCode}
                           </div>
                         </td>
@@ -830,13 +911,13 @@ export function ResultsPage({
                                     <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                                       {cell.shiftStart}–{cell.shiftEnd}
                                     </div>
-                                    <div className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                    <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
                                       Int {cell.breakStart || '--'}
                                       {cell.isManualOverride ? ' *' : ''}
                                     </div>
                                   </div>
                                 ) : (
-                                  <div className="font-medium text-[11px]">
+                                  <div className="font-medium text-xs">
                                     {cell.assignmentType === 'rest'
                                       ? 'Folga'
                                       : cell.assignmentType === 'holiday_off'
@@ -890,10 +971,10 @@ export function ResultsPage({
                       {c.slotStart}–{c.slotEnd}
                     </td>
                     <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                      {c.minRequired}
+                      {c.isClosedDay || c.status === 'Não configurado' ? '—' : c.minRequired}
                     </td>
                     <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      {c.idealRequired}
+                      {c.isClosedDay || c.status === 'Não configurado' ? '—' : c.idealRequired}
                     </td>
                     <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                       {c.scheduledActive}
@@ -910,9 +991,13 @@ export function ResultsPage({
                     </td>
                     <td
                       className={`py-2 px-3 font-semibold ${
-                        c.deficit > 0
+                        c.status === 'Déficit' || c.deficit > 0
                           ? 'text-red-700 dark:text-red-400'
-                          : 'text-emerald-700 dark:text-emerald-400'
+                          : c.status === 'Não configurado'
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : c.status === 'Fechada'
+                              ? 'text-slate-500 dark:text-slate-400'
+                              : 'text-emerald-700 dark:text-emerald-400'
                       }`}
                     >
                       {c.status || (c.deficit > 0 ? 'Déficit' : 'Atendido')}
@@ -1089,16 +1174,25 @@ export function ResultsPage({
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
                     <tr>
+                      <th className="py-2.5 px-3 font-semibold">Categoria</th>
                       <th className="py-2.5 px-3 font-semibold">Tipo</th>
                       <th className="py-2.5 px-3 font-semibold">Regra</th>
-                      <th className="py-2.5 px-3 font-semibold">Colaborador</th>
+                      <th className="py-2.5 px-3 font-semibold">Colaborador / Setor</th>
                       <th className="py-2.5 px-3 font-semibold">Data</th>
                       <th className="py-2.5 px-3 font-semibold">Descrição</th>
+                      <th className="py-2.5 px-3 font-semibold">Sugestão de ajuste</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {run.result.validations.map((v, idx) => (
                       <tr key={idx}>
+                        <td className="py-2 px-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                          {v.ruleCategory === 'coverage_operational'
+                            ? 'Cobertura'
+                            : v.ruleCategory === 'mandatory_operational'
+                              ? 'Operacional'
+                              : 'Trabalhista CLT'}
+                        </td>
                         <td
                           className={`py-2 px-3 font-semibold whitespace-nowrap ${
                             v.severity === 'mandatory_violation'
@@ -1118,12 +1212,13 @@ export function ResultsPage({
                           {v.ruleCode}
                         </td>
                         <td className="py-2 px-3 text-slate-900 dark:text-slate-100">
-                          {v.employeeName || 'Geral'}
+                          {v.employeeName || v.sectorName || 'Geral'}
                         </td>
                         <td className="py-2 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400">
                           {v.workDate || '—'}
                         </td>
                         <td className="py-2 px-3 text-slate-700 dark:text-slate-300">{v.message}</td>
+                        <td className="py-2 px-3 text-slate-600 dark:text-slate-400">{v.suggestedFix || '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1222,7 +1317,8 @@ function SessionHistoryTable({
                     className={
                       item.generationStatus === 'valid'
                         ? 'text-emerald-700 dark:text-emerald-400'
-                        : item.generationStatus === 'valid_with_caveats'
+                        : item.generationStatus === 'valid_with_caveats' ||
+                            item.generationStatus === 'incomplete'
                           ? 'text-amber-700 dark:text-amber-400'
                           : 'text-red-700 dark:text-red-400'
                     }

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type {
   CoverageSlotMetric,
   Employee,
+  GenerationStatus,
   InfeasibilityReport,
   LaborRuleVersion,
   ScenarioMetrics,
@@ -10,9 +11,12 @@ import type {
   ScheduleValidation,
   Sector,
   UnitOperatingHour,
+  UnitSpecialDate,
 } from '../../src/types/smartshift.ts';
 import {
   computeWorkedMinutes,
+  getOperatingWindowForDate,
+  isRestAssignmentType,
   minutesToTime,
   parseTimeToMinutes,
   validateScheduleCompliance,
@@ -32,13 +36,18 @@ export interface OptimizerInput {
   sectors: Sector[];
   employees: Employee[];
   operatingHours: UnitOperatingHour[];
+  specialDates?: UnitSpecialDate[];
   laborRules: LaborRuleVersion[];
   strategy: ScheduleStrategy;
+  sundayRule?: '1_in_3' | 'alternate' | 'none';
+  requireMandatoryCoverage?: boolean;
+  previousPeriodLastRestByEmployee?: Record<string, boolean>;
   weights?: Partial<OptimizerWeights>;
 }
 
 export interface OptimizerOutput {
   status: 'completed' | 'infeasible';
+  generationStatus: GenerationStatus;
   engineUsed: string;
   assignments: ScheduleAssignment[];
   coverage: CoverageSlotMetric[];
@@ -101,37 +110,100 @@ export function calculateSectorCoverage(params: {
   dates: string[];
   sectors: Sector[];
   assignments: ScheduleAssignment[];
+  operatingHours?: UnitOperatingHour[];
+  specialDates?: UnitSpecialDate[];
   granularityMinutes?: 15 | 30 | 60;
 }): CoverageSlotMetric[] {
   const results: CoverageSlotMetric[] = [];
-  const gran = params.granularityMinutes || 60;
 
   for (const sector of params.sectors) {
+    const hasConfiguredAny = sector.requirements.length > 0;
+
     for (const workDate of params.dates) {
       const utcDay = new Date(workDate + 'T12:00:00Z').getUTCDay();
       const dayLabel = DAY_NAMES_PT[utcDay];
       const dayType = getSlotDayType(workDate);
+      const dayAssignments = params.assignments.filter(
+        (a) => a.sectorId === sector.id && a.workDate === workDate && a.assignmentType === 'work'
+      );
+
+      if (params.operatingHours && params.operatingHours.length > 0) {
+        const win = getOperatingWindowForDate(workDate, params.operatingHours, params.specialDates);
+        if (win.isClosed) {
+          results.push({
+            sectorId: sector.id,
+            sectorName: sector.name,
+            workDate,
+            dayLabel,
+            slotStart: win.openTime || '00:00',
+            slotEnd: win.closeTime || '00:00',
+            scheduledActive: 0,
+            onBreak: 0,
+            minRequired: 0,
+            idealRequired: 0,
+            deficit: 0,
+            surplus: 0,
+            hasConfiguredRequirements: hasConfiguredAny,
+            isClosedDay: true,
+            status: 'Fechada',
+          });
+          continue;
+        }
+      }
+
+      if (!hasConfiguredAny) {
+        results.push({
+          sectorId: sector.id,
+          sectorName: sector.name,
+          workDate,
+          dayLabel,
+          slotStart: sector.openTime || '07:30',
+          slotEnd: sector.closeTime || '22:00',
+          scheduledActive: dayAssignments.length,
+          onBreak: 0,
+          minRequired: 0,
+          idealRequired: 0,
+          deficit: 0,
+          surplus: 0,
+          hasConfiguredRequirements: false,
+          isClosedDay: false,
+          status: 'Não configurado',
+        });
+        continue;
+      }
 
       // Find configured staffing requirements for this day type or fallback to weekday
       const reqs = sector.requirements.filter((r) => r.dayType === dayType);
       const effectiveReqs =
         reqs.length > 0 ? reqs : sector.requirements.filter((r) => r.dayType === 'weekday');
 
-      const slots =
-        effectiveReqs.length > 0
-          ? effectiveReqs
-          : generateDefaultSlots(sector.openTime, sector.closeTime, gran);
+      if (effectiveReqs.length === 0) {
+        results.push({
+          sectorId: sector.id,
+          sectorName: sector.name,
+          workDate,
+          dayLabel,
+          slotStart: sector.openTime || '07:30',
+          slotEnd: sector.closeTime || '22:00',
+          scheduledActive: dayAssignments.length,
+          onBreak: 0,
+          minRequired: 0,
+          idealRequired: 0,
+          deficit: 0,
+          surplus: 0,
+          hasConfiguredRequirements: false,
+          isClosedDay: false,
+          status: 'Não configurado',
+        });
+        continue;
+      }
 
-      const dayAssignments = params.assignments.filter(
-        (a) => a.sectorId === sector.id && a.workDate === workDate && a.assignmentType === 'work'
-      );
-
-      for (const sl of slots) {
+      for (const sl of effectiveReqs) {
         const sMin = parseTimeToMinutes(sl.slotStart) ?? 480;
         let eMin = parseTimeToMinutes(sl.slotEnd) ?? 540;
         if (eMin <= sMin) eMin += 1440;
 
-        // Evaluate midpoint of the slot (or 15-min samples) so meal breaks reduce active coverage!
+        // Evaluate midpoint of the slot so meal breaks reduce active coverage!
         const sampleMin = Math.floor((sMin + eMin) / 2) % 1440;
 
         let activeCount = 0;
@@ -163,29 +235,15 @@ export function calculateSectorCoverage(params: {
           idealRequired: sl.idealStaff,
           deficit,
           surplus,
+          hasConfiguredRequirements: true,
+          isClosedDay: false,
+          status: deficit > 0 ? 'Déficit' : 'Atendido',
         });
       }
     }
   }
 
   return results;
-}
-
-function generateDefaultSlots(openTime: string, closeTime: string, gran: number) {
-  const s = parseTimeToMinutes(openTime) ?? 480;
-  let e = parseTimeToMinutes(closeTime) ?? 1320;
-  if (e <= s) e += 1440;
-  const slots = [];
-  for (let m = s; m < e; m += gran) {
-    slots.push({
-      dayType: 'weekday' as const,
-      slotStart: minutesToTime(m),
-      slotEnd: minutesToTime(Math.min(m + gran, e)),
-      minStaff: 1,
-      idealStaff: 1,
-    });
-  }
-  return slots;
 }
 
 export async function runOptimizationEngine(input: OptimizerInput): Promise<OptimizerOutput> {
@@ -314,13 +372,11 @@ function solveInProcess5x2(input: OptimizerInput): OptimizerOutput {
     empsBySector.set(emp.sectorId, list);
   }
 
-  // Check closed days on unit
+  // Check closed days on unit (considering specialDates first)
   const closedDays = new Set<string>();
   for (const dateStr of dates) {
-    const utcDay = new Date(dateStr + 'T12:00:00Z').getUTCDay();
-    const dayKey = DAY_KEYS[utcDay];
-    const oh = input.operatingHours.find((h) => h.dayType === dayKey);
-    if (oh?.isClosed) {
+    const win = getOperatingWindowForDate(dateStr, input.operatingHours, input.specialDates);
+    if (win.isClosed) {
       closedDays.add(dateStr);
     }
   }
@@ -328,14 +384,12 @@ function solveInProcess5x2(input: OptimizerInput): OptimizerOutput {
   const assignments: ScheduleAssignment[] = [];
   const infeasibilityReasons: string[] = [];
   const deficitSectors: InfeasibilityReport['deficitSectors'] = [];
+  const sundayRule = input.sundayRule || '1_in_3';
 
   for (const sector of input.sectors) {
     const sectorEmps = empsBySector.get(sector.id) || [];
     const maxMinRequired = Math.max(0, ...sector.requirements.map((r) => r.minStaff));
 
-    // Mathematical feasibility check for 5x2:
-    // Each employee works at most 5 out of 7 days -> weekly capacity = 5 * N employee-days.
-    // Total required employee-days across open days cannot exceed 5/7 * N * numWeeks if demand requires concurrent coverage.
     if (sectorEmps.length === 0 && maxMinRequired > 0) {
       infeasibilityReasons.push(
         `Setor "${sector.name}" exige mínimo de ${maxMinRequired} colaborador(es), mas possui 0 funcionários.`
@@ -350,7 +404,7 @@ function solveInProcess5x2(input: OptimizerInput): OptimizerOutput {
       continue;
     }
 
-    // Track rest-day allocations per employee per week to balance coverage + fairness
+    // Track rest-day allocations per employee per week with strict non-consecutive rest constraint
     const numWeeks = Math.ceil(dates.length / 7);
     const restDayMatrix = new Map<string, Set<string>>();
     for (const emp of sectorEmps) {
@@ -361,7 +415,6 @@ function solveInProcess5x2(input: OptimizerInput): OptimizerOutput {
       const weekDates = dates.slice(w * 7, (w + 1) * 7);
       if (weekDates.length === 0) continue;
 
-      // Daily demand weight for each date in this week
       const dayDemandScore = weekDates.map((d) => {
         if (closedDays.has(d)) return -999;
         const dt = getSlotDayType(d);
@@ -372,51 +425,110 @@ function solveInProcess5x2(input: OptimizerInput): OptimizerOutput {
         return totalMin + (isSun && weights.peakReinforcement > 70 ? 4 : 0);
       });
 
-      // Assign 2 rest days per employee in this 7-day window
       const dailyRestLoad = new Array(weekDates.length).fill(0);
-
-      // Sort employees to rotate Sunday rest fairly across weeks
       const orderedEmps = [...sectorEmps].sort((a, b) => a.id.localeCompare(b.id));
 
       for (let eIdx = 0; eIdx < orderedEmps.length; eIdx++) {
         const emp = orderedEmps[eIdx];
         const empRestSet = restDayMatrix.get(emp.id)!;
 
-        // Candidate rest pairs (d1, d2) within weekDates
-        let bestPair: [number, number] = [0, 3];
+        const blockedIndices: number[] = [];
+        for (let i = 0; i < weekDates.length; i++) {
+          const d = weekDates[i];
+          const utcDay = new Date(d + 'T12:00:00Z').getUTCDay();
+          const isUnavailable = emp.unavailableDates?.includes(d);
+          const noSun = emp.shiftRestriction === 'no_sundays' && utcDay === 0;
+          if (closedDays.has(d) || isUnavailable || noSun) {
+            blockedIndices.push(i);
+          }
+        }
+
+        const prevDayWasRest =
+          w === 0
+            ? Boolean(input.previousPeriodLastRestByEmployee?.[emp.id])
+            : empRestSet.has(dates[w * 7 - 1]);
+
+        if (weekDates.length < 7) {
+          const targetRests = Math.max(blockedIndices.length, Math.floor((weekDates.length * 2) / 7));
+          for (const bi of blockedIndices) {
+            empRestSet.add(weekDates[bi]);
+            dailyRestLoad[bi]++;
+          }
+          let countAdded = blockedIndices.length;
+          while (countAdded < targetRests && countAdded < weekDates.length) {
+            let bestIdx = -1;
+            let bestScore = Infinity;
+            for (let i = 0; i < weekDates.length; i++) {
+              if (empRestSet.has(weekDates[i])) continue;
+              if (i === 0 && prevDayWasRest) continue;
+              if (i > 0 && empRestSet.has(weekDates[i - 1])) continue;
+              if (i + 1 < weekDates.length && empRestSet.has(weekDates[i + 1])) continue;
+              const s = dayDemandScore[i] * (weights.coverage / 50) + dailyRestLoad[i] * 140;
+              if (s < bestScore) {
+                bestScore = s;
+                bestIdx = i;
+              }
+            }
+            if (bestIdx === -1) {
+              infeasibilityReasons.push(
+                `${emp.fullName} (semana parcial ${weekDates[0]}): impossível distribuir folgas não consecutivas.`
+              );
+              break;
+            }
+            empRestSet.add(weekDates[bestIdx]);
+            dailyRestLoad[bestIdx]++;
+            countAdded++;
+          }
+          continue;
+        }
+
+        let tailWork = 0;
+        if (w > 0) {
+          for (let k = w * 7 - 1; k >= 0; k--) {
+            if (!empRestSet.has(dates[k])) tailWork++;
+            else break;
+          }
+        }
+
+        let bestPair: [number, number] | null = null;
         let bestScore = Infinity;
 
         for (let i = 0; i < weekDates.length; i++) {
           for (let j = i + 1; j < weekDates.length; j++) {
+            // MANDATORY HARD RULE: Rest days must NEVER be consecutive within a week
+            if (j === i + 1) continue;
+            // MANDATORY HARD RULE: Never allow rest on day 0 if previous day was rest (week transition / prior period)
+            if (i === 0 && prevDayWasRest) continue;
+            // Hard constraint: closed/blocked days must be covered by rest pair
+            if (blockedIndices.length > 0 && !blockedIndices.every((bi) => bi === i || bi === j)) {
+              continue;
+            }
+            // Hard constraint: max 6 consecutive workdays across weeks
+            if (w > 0 && tailWork + i > 6) {
+              continue;
+            }
+
             const d1 = weekDates[i];
             const d2 = weekDates[j];
             const day1 = new Date(d1 + 'T12:00:00Z').getUTCDay();
             const day2 = new Date(d2 + 'T12:00:00Z').getUTCDay();
 
-            // Penalty for resting on high-demand days
             let score = (dayDemandScore[i] + dayDemandScore[j]) * (weights.coverage / 50);
-
-            // Penalty for concentrating too many employees resting on the same day
             score += (dailyRestLoad[i] + dailyRestLoad[j]) * 120;
 
-            // Fairness & Sunday 1-in-3 rotation: rotate Sunday rest every 3 weeks
-            const sundayTargetSlot = (eIdx + w) % 3 === 0;
-            const includesSunday = day1 === 0 || day2 === 0;
-            if (sundayTargetSlot && !includesSunday) {
-              score += 500; // Enforce Sunday rest on rotation turn
+            if (sundayRule !== 'none') {
+              const mod = sundayRule === 'alternate' ? 2 : 3;
+              const sundayTargetSlot = (eIdx + w) % mod === 0;
+              const includesSunday = day1 === 0 || day2 === 0;
+              if (sundayTargetSlot && !includesSunday) {
+                score += 500;
+              }
             }
 
-            // Reward preferred rest days
             const p1 = emp.preferredRestDays.includes((day1 + 6) % 7);
             const p2 = emp.preferredRestDays.includes((day2 + 6) % 7);
             if (p1) score -= weights.fairness * 0.4;
             if (p2) score -= weights.fairness * 0.4;
-
-            // Avoid consecutive 7+ workdays across week boundaries
-            const prevWeekLast = w > 0 ? dates[w * 7 - 1] : null;
-            if (prevWeekLast && !empRestSet.has(prevWeekLast) && i > 4) {
-              score += 200;
-            }
 
             if (score < bestScore) {
               bestScore = score;
@@ -425,11 +537,30 @@ function solveInProcess5x2(input: OptimizerInput): OptimizerOutput {
           }
         }
 
-        if (weekDates.length >= 2) {
-          empRestSet.add(weekDates[bestPair[0]]);
-          empRestSet.add(weekDates[bestPair[1]]);
-          dailyRestLoad[bestPair[0]]++;
-          dailyRestLoad[bestPair[1]]++;
+        if (!bestPair) {
+          infeasibilityReasons.push(
+            `${emp.fullName} (semana ${weekDates[0]}): impossível distribuir 2 folgas semanais não consecutivas considerando dias fechados, indisponibilidades e continuidade com período anterior.`
+          );
+          let fallbackPair: [number, number] = [1, 4];
+          let fbScore = Infinity;
+          for (let i = 0; i < weekDates.length; i++) {
+            for (let j = i + 2; j < weekDates.length; j++) {
+              const s = (dailyRestLoad[i] + dailyRestLoad[j]) * 100;
+              if (s < fbScore) {
+                fbScore = s;
+                fallbackPair = [i, j];
+              }
+            }
+          }
+          bestPair = fallbackPair;
+        }
+
+        empRestSet.add(weekDates[bestPair[0]]);
+        empRestSet.add(weekDates[bestPair[1]]);
+        dailyRestLoad[bestPair[0]]++;
+        dailyRestLoad[bestPair[1]]++;
+        for (const bi of blockedIndices) {
+          empRestSet.add(weekDates[bi]);
         }
       }
     }
@@ -465,16 +596,37 @@ function solveInProcess5x2(input: OptimizerInput): OptimizerOutput {
           continue;
         }
 
-        // Preserve habitual shift or adjust slightly for peak reinforcement while honoring <=8h daily limit
-        const shiftStart = emp.habitualStart;
-        let shiftEnd = emp.habitualEnd;
+        // Clamp habitual shift inside date operating window and honor daily/individual limits
+        const win = getOperatingWindowForDate(workDate, input.operatingHours, input.specialDates);
+        const storeOpen = win.openTime ? (parseTimeToMinutes(win.openTime) ?? 420) : 0;
+        let storeClose = win.closeTime ? (parseTimeToMinutes(win.closeTime) ?? 1440) : 1440;
+        if (win.openTime && win.closeTime && storeClose <= storeOpen) storeClose += 1440;
 
-        // Enforce <= 8h worked unless employee has valid compensation agreement
-        const rawWorked = computeWorkedMinutes(shiftStart, shiftEnd, emp.breakMinutes);
-        if (rawWorked > 480 && !emp.hasCompensationAgreement) {
-          const sMin = parseTimeToMinutes(shiftStart) ?? 480;
-          shiftEnd = minutesToTime(sMin + 480 + emp.breakMinutes);
+        let sMin = parseTimeToMinutes(emp.habitualStart) ?? 480;
+        let targetWorked = computeWorkedMinutes(emp.habitualStart, emp.habitualEnd, emp.breakMinutes) || 480;
+        if (targetWorked > 480 && !emp.hasCompensationAgreement) targetWorked = 480;
+        targetWorked = Math.min(targetWorked, emp.dailyHoursLimit * 60);
+        const totalSpan = targetWorked + emp.breakMinutes;
+
+        if (win.openTime && win.closeTime) {
+          if (sMin < storeOpen) sMin = storeOpen;
+          if (sMin + totalSpan > storeClose) sMin = Math.max(storeOpen, storeClose - totalSpan);
         }
+        if (emp.shiftRestriction === 'afternoon_only' && sMin < 11 * 60) {
+          sMin = Math.max(11 * 60, storeOpen);
+        }
+        if (emp.shiftRestriction === 'morning_only' && sMin + totalSpan > 17 * 60 + 30) {
+          sMin = Math.max(storeOpen, 17 * 60 + 30 - totalSpan);
+        }
+        if (emp.shiftRestriction === 'custom_max_end' && emp.maxEndTime) {
+          const maxE = parseTimeToMinutes(emp.maxEndTime);
+          if (maxE !== null && sMin + totalSpan > maxE) {
+            sMin = Math.max(storeOpen, maxE - totalSpan);
+          }
+        }
+
+        const shiftStart = minutesToTime(sMin);
+        const shiftEnd = minutesToTime(sMin + totalSpan);
 
         // Stagger meal break across working employees in same sector (+/- 30 min) so not everyone leaves at once
         const baseBreak = computeBreakWindow(shiftStart, shiftEnd, emp.breakMinutes);
@@ -483,9 +635,10 @@ function solveInProcess5x2(input: OptimizerInput): OptimizerOutput {
         if (breakStart && breakEnd && workingEmps.length > 1) {
           const posInWorking = workingEmps.findIndex((we) => we.id === emp.id);
           const staggerOffset = ((posInWorking % 3) - 1) * 30;
-          const bsMin = (parseTimeToMinutes(breakStart) ?? 720) + staggerOffset;
-          breakStart = minutesToTime(bsMin);
-          breakEnd = minutesToTime(bsMin + emp.breakMinutes);
+          const rawBs = (parseTimeToMinutes(breakStart) ?? 720) + staggerOffset;
+          const clampedBs = Math.max(sMin + 120, Math.min(rawBs, sMin + totalSpan - 120 - emp.breakMinutes));
+          breakStart = minutesToTime(clampedBs);
+          breakEnd = minutesToTime(clampedBs + emp.breakMinutes);
         }
 
         const workedMinutes = computeWorkedMinutes(shiftStart, shiftEnd, emp.breakMinutes);
@@ -539,15 +692,28 @@ function solveInProcess5x2(input: OptimizerInput): OptimizerOutput {
     }
   }
 
+  const requireMandatoryCoverage = input.requireMandatoryCoverage ?? false;
   if (infeasibilityReasons.length > 0) {
     return buildInfeasibleOutput(input, {
       feasible: false,
       reasons: infeasibilityReasons,
       deficitSectors,
       conflictingConstraints: [
+        'Folgas semanais não consecutivas obrigatórias em regime 5x2',
         'Capacidade máxima de 5 dias de trabalho por colaborador (regime 5x2)',
-        'Obrigatoriedade de manutenção do mínimo operacional por faixa horária',
       ],
+    });
+  }
+
+  if (requireMandatoryCoverage && deficitSectors.length > 0) {
+    return buildInfeasibleOutput(input, {
+      feasible: false,
+      reasons: deficitSectors.map(
+        (d) =>
+          `Setor "${d.sectorName}" apresenta déficit em ${d.uncoveredSlots} faixa(s) horária(s) (pico de -${d.peakDeficit} colaborador).`
+      ),
+      deficitSectors,
+      conflictingConstraints: ['Cobertura mínima obrigatória vs quadro atual em regime 5x2'],
     });
   }
 
@@ -572,11 +738,13 @@ function buildInfeasibleOutput(
 ): OptimizerOutput {
   return {
     status: 'infeasible',
+    generationStatus: 'infeasible',
     engineUsed: 'ts-cp-sat-equivalent',
     assignments: [],
     coverage: [],
     validations: report.reasons.map((msg) => ({
       severity: 'mandatory_violation',
+      ruleCategory: 'mandatory_operational',
       ruleCode: 'INFEASIBLE-STAFFING',
       message: msg,
       resolved: false,
@@ -607,6 +775,8 @@ export function finalizeSolution(
     dates: input.dates,
     sectors: input.sectors,
     assignments,
+    operatingHours: input.operatingHours,
+    specialDates: input.specialDates,
     granularityMinutes: 60,
   });
 
@@ -615,15 +785,28 @@ export function finalizeSolution(
     employees: input.employees,
     rules: input.laborRules,
     dates: input.dates,
+    operatingHours: input.operatingHours,
+    specialDates: input.specialDates,
+    sundayRule: input.sundayRule,
+    previousPeriodLastRestByEmployee: input.previousPeriodLastRestByEmployee,
   });
 
   const totalPlannedMinutes = assignments.reduce((acc, a) => acc + a.workedMinutes, 0);
   const totalDeficitSlots = coverage.filter((c) => c.deficit > 0).length;
   const totalSurplusSlots = coverage.filter((c) => c.surplus > 0).length;
+  const unconfiguredSectorsSet = new Set(
+    coverage.filter((c) => c.status === 'Não configurado').map((c) => c.sectorName)
+  );
+  const hasConfiguredSlots = coverage.some((c) => c.hasConfiguredRequirements && !c.isClosedDay);
 
   const totalReqSum = coverage.reduce((acc, c) => acc + c.minRequired, 0);
   const coveredSum = coverage.reduce((acc, c) => acc + Math.min(c.scheduledActive, c.minRequired), 0);
-  const averageCoveragePct = totalReqSum > 0 ? Math.round((coveredSum / totalReqSum) * 100) : 100;
+  const averageCoveragePct =
+    totalReqSum > 0
+      ? Math.round((coveredSum / totalReqSum) * 100)
+      : hasConfiguredSlots
+        ? 100
+        : 0;
 
   // Sunday fairness: variance of Sunday shifts across employees
   const sundayCounts = input.employees.map((e) =>
@@ -644,12 +827,62 @@ export function finalizeSolution(
     return emp && (a.shiftStart !== emp.habitualStart || a.shiftEnd !== emp.habitualEnd);
   }).length;
 
-  const mandatoryViolationsCount = validations.filter((v) => v.severity === 'mandatory_violation').length;
+  const deficitSectorsMap = new Map<string, { name: string; slots: number; peak: number }>();
+  for (const c of coverage) {
+    if (c.deficit > 0) {
+      const prev = deficitSectorsMap.get(c.sectorId) || { name: c.sectorName, slots: 0, peak: 0 };
+      prev.slots++;
+      if (c.deficit > prev.peak) prev.peak = c.deficit;
+      deficitSectorsMap.set(c.sectorId, prev);
+    }
+  }
+
+  for (const d of deficitSectorsMap.values()) {
+    validations.push({
+      severity: 'warning',
+      ruleCategory: 'coverage_operational',
+      ruleCode: 'MIN-COVERAGE-DEFICIT',
+      sectorName: d.name,
+      employeeName: d.name,
+      message: `Setor "${d.name}": ${d.slots} faixa(s) abaixo da cobertura mínima (pico -${d.peak}).`,
+      suggestedFix: `Reforce "${d.name}" com +${Math.ceil((d.peak * 7) / 5)} colaborador(es) ou ajuste turnos/intervalos.`,
+      resolved: false,
+    });
+  }
+
+  for (const secName of unconfiguredSectorsSet) {
+    validations.push({
+      severity: 'warning',
+      ruleCategory: 'coverage_operational',
+      ruleCode: 'COVERAGE-NOT-CONFIGURED',
+      sectorName: secName,
+      employeeName: secName,
+      message: `Setor "${secName}" sem demanda mínima operacional configurada.`,
+      suggestedFix: `Configure a demanda mínima de "${secName}" antes de homologar a cobertura.`,
+      resolved: false,
+    });
+  }
+
+  const mandatoryViolationsCount = validations.filter(
+    (v) => v.ruleCategory !== 'coverage_operational' && v.severity === 'mandatory_violation'
+  ).length;
   const warningsCount = validations.filter((v) => v.severity === 'warning').length;
   const pendingLegalCount = validations.filter((v) => v.severity === 'pending_legal_validation').length;
 
+  let generationStatus: GenerationStatus = 'valid';
+  if (mandatoryViolationsCount > 0) {
+    generationStatus = 'invalid';
+  } else if ((input.requireMandatoryCoverage ?? false) && totalDeficitSlots > 0) {
+    generationStatus = 'infeasible';
+  } else if (totalDeficitSlots > 0 || unconfiguredSectorsSet.size > 0) {
+    generationStatus = 'incomplete';
+  } else if (pendingLegalCount > 0) {
+    generationStatus = 'valid_with_caveats';
+  }
+
   return {
-    status: 'completed',
+    status: generationStatus === 'infeasible' ? 'infeasible' : 'completed',
+    generationStatus,
     engineUsed,
     assignments,
     coverage,
@@ -666,6 +899,10 @@ export function finalizeSolution(
       mandatoryViolationsCount,
       warningsCount,
       pendingLegalCount,
+      restDaysDistributedCount: assignments.filter((a) => isRestAssignmentType(a.assignmentType)).length,
+      sundaysWorkedCount: assignments.filter(
+        (a) => a.assignmentType === 'work' && new Date(a.workDate + 'T12:00:00Z').getUTCDay() === 0
+      ).length,
     },
     infeasibilityReport: null,
   };

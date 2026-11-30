@@ -91,7 +91,10 @@ def solve_schedule(req: OptimizerRequest) -> Dict[str, Any]:
             end = min(start + 7, num_days)
             if end - start == 7:
                 model.Add(sum(work[e, d] for d in range(start, end)) == 5)
-            # No more than 6 consecutive workdays
+        # Mandatory hard rule: rest days MUST NOT be consecutive (no 2 consecutive days off)
+        for d in range(num_days - 1):
+            model.Add(work[e, d] + work[e, d + 1] >= 1)
+        # No more than 6 consecutive workdays
         for d in range(num_days - 6):
             model.Add(sum(work[e, k] for k in range(d, d + 7)) <= 6)
 

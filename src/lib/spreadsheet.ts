@@ -4,6 +4,7 @@ import autoTable from 'jspdf-autotable';
 import type {
   CoverageSlotMetric,
   DayType,
+  GenerationStatus,
   ScheduleAssignment,
   ScheduleValidation,
   Sector,
@@ -685,6 +686,30 @@ export function extractEmployeesFromRows(
   return validated;
 }
 
+export function isExampleEmployeeRow(row: Pick<ImportedEmployeeRow, 'fullName' | 'notes'>): boolean {
+  const name = (row.fullName || '').toLowerCase();
+  const notes = (row.notes || '').toLowerCase();
+  return name.includes('(exemplo)') || notes.includes('exemplo demonstrativo');
+}
+
+export function evaluateExportEligibility(params: {
+  generationStatus?: GenerationStatus;
+  mandatoryViolationsCount?: number;
+  allowInvalidAuditExport?: boolean;
+}): { allowed: boolean; isAuditOnly: boolean; reason?: string } {
+  const hasInvalidStatus =
+    params.generationStatus === 'invalid' || (params.mandatoryViolationsCount ?? 0) > 0;
+  if (hasInvalidStatus && !params.allowInvalidAuditExport) {
+    return {
+      allowed: false,
+      isAuditOnly: false,
+      reason:
+        'Exportação padrão bloqueada: a escala possui violações obrigatórias ou folgas consecutivas (Escala inválida). Corrija antes de exportar ou utilize a exportação exclusiva de auditoria.',
+    };
+  }
+  return { allowed: true, isAuditOnly: hasInvalidStatus };
+}
+
 export interface ExportScheduleParams {
   unitName: string;
   periodLabel: string;
@@ -695,6 +720,9 @@ export interface ExportScheduleParams {
   sectors: Sector[];
   operatingHours: UnitOperatingHour[];
   isDemo?: boolean;
+  generationStatus?: GenerationStatus;
+  mandatoryViolationsCount?: number;
+  allowInvalidAuditExport?: boolean;
   generationStatusLabel?: string;
   ruleSummary?: string;
   strategyLabel?: string;
@@ -702,17 +730,28 @@ export interface ExportScheduleParams {
 }
 
 export async function buildScheduleExcelBuffer(params: ExportScheduleParams): Promise<ArrayBuffer> {
+  const eligibility = evaluateExportEligibility({
+    generationStatus: params.generationStatus,
+    mandatoryViolationsCount: params.mandatoryViolationsCount,
+    allowInvalidAuditExport: params.allowInvalidAuditExport,
+  });
+  if (!eligibility.allowed) {
+    throw new Error(eligibility.reason);
+  }
+
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Zaffari 5x2';
   wb.created = new Date();
 
   const demoTag = params.isDemo ? ' [MODO DE DEMONSTRAÇÃO — DADOS FICTÍCIOS]' : '';
+  const invalidTag = eligibility.isAuditOnly ? ' [ESCALA INVÁLIDA — PROIBIDO USO OPERACIONAL (AUDITORIA)]' : '';
 
   // Aba 1: Escala
   const wsGrid = wb.addWorksheet('Escala');
-  wsGrid.addRow([`Zaffari 5x2 — Escala Gerada (${params.unitName})${demoTag}`]).font = {
+  wsGrid.addRow([`Zaffari 5x2 — Escala Gerada (${params.unitName})${demoTag}${invalidTag}`]).font = {
     bold: true,
     size: 13,
+    color: eligibility.isAuditOnly ? { argb: 'FFB91C1C' } : undefined,
   };
   wsGrid.addRow([
     `Período: ${params.periodLabel} · Situação: ${params.generationStatusLabel || 'Gerada'} · Emissão: ${new Date().toLocaleString('pt-BR')}`,
@@ -720,6 +759,11 @@ export async function buildScheduleExcelBuffer(params: ExportScheduleParams): Pr
     size: 10,
     color: { argb: 'FF475569' },
   };
+  if (eligibility.isAuditOnly) {
+    wsGrid.addRow([
+      'AVISO CRÍTICO: Esta escala contém violações obrigatórias de jornada/folga e NÃO está apta para uso operacional.',
+    ]).font = { bold: true, size: 10, color: { argb: 'FFB91C1C' } };
+  }
   wsGrid.addRow([]);
 
   const dayHeaders = params.dates.map((d) => {
@@ -833,14 +877,14 @@ export async function buildScheduleExcelBuffer(params: ExportScheduleParams): Pr
       c.minRequired,
       c.idealRequired,
       c.deficit,
-      c.deficit > 0 ? 'Déficit' : 'Atendido',
+      c.status || (c.deficit > 0 ? 'Déficit' : 'Atendido'),
     ]);
   }
   wsCov.columns.forEach((col) => (col.width = 16));
 
   // Aba 4: Validacoes
   const wsVal = wb.addWorksheet('Validacoes');
-  const hVal = wsVal.addRow(['Severidade', 'Código', 'Funcionário', 'Data', 'Descrição']);
+  const hVal = wsVal.addRow(['Categoria', 'Severidade', 'Código', 'Funcionário / Setor', 'Data', 'Descrição', 'Sugestão de ajuste']);
   hVal.eachCell((c) => {
     c.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
     c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } };
@@ -849,13 +893,21 @@ export async function buildScheduleExcelBuffer(params: ExportScheduleParams): Pr
     (msg) => !params.validations.some((v) => v.message === msg)
   );
   if (params.validations.length === 0 && extraReasons.length === 0) {
-    wsVal.addRow(['OK', 'CONFORME', 'Todos', '-', 'Nenhuma violação trabalhista encontrada.']);
+    wsVal.addRow(['legal', 'OK', 'CONFORME', 'Todos', '-', 'Nenhuma violação trabalhista encontrada.', '-']);
   } else {
     for (const v of params.validations) {
-      wsVal.addRow([v.severity, v.ruleCode, v.employeeName || 'Geral', v.workDate || '-', v.message]);
+      wsVal.addRow([
+        v.ruleCategory || 'legal',
+        v.severity,
+        v.ruleCode,
+        v.employeeName || v.sectorName || 'Geral',
+        v.workDate || '-',
+        v.message,
+        v.suggestedFix || '-',
+      ]);
     }
     for (const msg of extraReasons) {
-      wsVal.addRow(['mandatory_violation', 'CAPACIDADE-5X2', 'Geral', '-', msg]);
+      wsVal.addRow(['mandatory_operational', 'mandatory_violation', 'CAPACIDADE-5X2', 'Geral', '-', msg, 'Ajuste restrições ou quadro do setor.']);
     }
   }
   wsVal.columns.forEach((col) => (col.width = 30));
@@ -896,8 +948,20 @@ export function buildSchedulePdfDoc(params: {
   validations: ScheduleValidation[];
   coverage?: CoverageSlotMetric[];
   isDemo?: boolean;
+  generationStatus?: GenerationStatus;
+  mandatoryViolationsCount?: number;
+  allowInvalidAuditExport?: boolean;
   generationStatusLabel?: string;
 }) {
+  const eligibility = evaluateExportEligibility({
+    generationStatus: params.generationStatus,
+    mandatoryViolationsCount: params.mandatoryViolationsCount,
+    allowInvalidAuditExport: params.allowInvalidAuditExport,
+  });
+  if (!eligibility.allowed) {
+    throw new Error(eligibility.reason);
+  }
+
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
 
   const byEmp = new Map<string, { name: string; sector: string; map: Map<string, ScheduleAssignment> }>();
@@ -922,7 +986,13 @@ export function buildSchedulePdfDoc(params: {
       doc.setFontSize(9);
       doc.setTextColor(180, 83, 9);
       doc.text('MODO DE DEMONSTRAÇÃO — DADOS FICTÍCIOS (USO EXCLUSIVO PARA TESTE)', 14, yCursor);
-      yCursor += 6;
+      yCursor += 5;
+    }
+    if (eligibility.isAuditOnly) {
+      doc.setFontSize(9);
+      doc.setTextColor(185, 28, 28);
+      doc.text('ESCALA INVÁLIDA — PROIBIDO USO OPERACIONAL (DOCUMENTO EXCLUSIVO DE AUDITORIA)', 14, yCursor);
+      yCursor += 5;
     }
 
     doc.setFontSize(14);
@@ -1019,6 +1089,9 @@ export function exportScheduleToPdf(params: {
   validations: ScheduleValidation[];
   coverage?: CoverageSlotMetric[];
   isDemo?: boolean;
+  generationStatus?: GenerationStatus;
+  mandatoryViolationsCount?: number;
+  allowInvalidAuditExport?: boolean;
   generationStatusLabel?: string;
 }) {
   const doc = buildSchedulePdfDoc(params);

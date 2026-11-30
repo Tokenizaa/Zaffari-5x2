@@ -360,7 +360,7 @@ export function GeneratePage({
                     ? 'Fechada'
                     : `${sunHour?.openTime || '--:--'}–${sunHour?.closeTime || '--:--'}`}
                 </div>
-                <div className="text-[11px] font-sans text-slate-500 dark:text-slate-400">
+                <div className="text-xs font-sans text-slate-500 dark:text-slate-400">
                   Feriados:{' '}
                   {holHour?.isClosed
                     ? 'Fechada'
@@ -368,7 +368,7 @@ export function GeneratePage({
                       ? `${holHour.openTime}–${holHour.closeTime}`
                       : 'Não publicado separadamente (ajustar em Configurações)'}
                 </div>
-                <div className="text-[11px] font-sans text-slate-500 dark:text-slate-400">
+                <div className="text-xs font-sans text-slate-500 dark:text-slate-400">
                   Origem:{' '}
                   {selectedUnit.isDemo
                     ? 'Unidade demonstrativa fictícia'
@@ -399,7 +399,7 @@ export function GeneratePage({
                     key={d}
                     type="button"
                     onClick={() => applyQuickRange(d)}
-                    className={`px-2 py-0.5 text-[11px] font-medium border rounded transition-colors ${
+                    className={`px-2 py-0.5 text-xs font-medium border rounded transition-colors ${
                       isSelectedPreset
                         ? 'border-blue-900 bg-blue-50 text-blue-900 dark:border-blue-500 dark:bg-blue-950/60 dark:text-blue-300 font-semibold'
                         : 'text-slate-600 dark:text-slate-400 hover:text-blue-900 dark:hover:text-blue-400 border-slate-200 dark:border-slate-700'
@@ -423,7 +423,7 @@ export function GeneratePage({
               onChange={(e) => onChangeDates(startDate, e.target.value)}
               className="w-full px-3 py-2 text-sm text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md font-mono tabular-nums"
             />
-            <div className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {datesPreview.length} {datesPreview.length === 1 ? 'dia' : 'dias'} ·{' '}
               {weeksCovered} {weeksCovered === 1 ? 'semana' : 'semanas'} (máx. 35d)
             </div>
@@ -449,7 +449,7 @@ export function GeneratePage({
               <option value="preserve_current">5x2 · Preservar horários atuais</option>
               <option value="peak_reinforcement">5x2 · Reforçar horários de pico</option>
             </select>
-            <div className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {laborConfig.transitionPhase === 'auto_normative'
                 ? 'Portaria MTE 2.041/2026 (por data)'
                 : `Teto ${laborConfig.maxWeeklyHours}h/sem`}{' '}
@@ -636,7 +636,7 @@ export function GeneratePage({
                 <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                   Mapeamento de aba e campos
                 </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Associe manualmente as colunas da sua planilha caso utilizem nomes diferentes do padrão.
                 </p>
               </div>
@@ -675,7 +675,7 @@ export function GeneratePage({
                 ] as Array<[keyof ColumnMapping, string]>
               ).map(([field, label]) => (
                 <div key={field}>
-                  <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     {label}
                   </label>
                   <select

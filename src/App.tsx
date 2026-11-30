@@ -178,7 +178,7 @@ export default function App() {
     transitionPhase: 'auto_normative',
     sundayRule: '1_in_3',
     enforceNonConsecutiveRest: true,
-    requireMandatoryCoverage: true,
+    requireMandatoryCoverage: false,
     strategy: 'coverage_first',
     maxDailyHours: 8,
     maxWeeklyHours: 42,
@@ -326,11 +326,7 @@ export default function App() {
           openTime: open,
           closeTime: close,
           active: true,
-          requirements: [
-            { dayType: 'weekday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-            { dayType: 'saturday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-            { dayType: 'sunday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-          ],
+          requirements: [],
         });
       }
     }
@@ -451,9 +447,7 @@ export default function App() {
           openTime: '07:30',
           closeTime: '22:00',
           active: true,
-          requirements: [
-            { dayType: 'weekday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-          ],
+          requirements: [],
         };
         sectorMap.set(secKey, sec);
         newSectors.push(sec);
@@ -511,8 +505,12 @@ export default function App() {
     const scenarioId = `run-${params.mode}-${Date.now()}`;
 
     const usedSectorIds = new Set(activeEmps.map((e) => e.sectorId));
+    const usedSectorNames = new Set(activeEmps.map((e) => normalizeText(e.sectorName || '')));
     const relevantSectors = params.sectors.filter(
-      (s) => usedSectorIds.has(s.id) || s.requirements.some((r) => r.minStaff > 0)
+      (s) =>
+        usedSectorIds.has(s.id) ||
+        usedSectorNames.has(normalizeText(s.name)) ||
+        s.requirements.some((r) => r.minStaff > 0)
     );
 
     const isCeilingMode =
@@ -656,11 +654,7 @@ export default function App() {
           openTime: '07:30',
           closeTime: '22:00',
           active: true,
-          requirements: [
-            { dayType: 'weekday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-            { dayType: 'saturday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-            { dayType: 'sunday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-          ],
+          requirements: [],
         },
       ];
     });

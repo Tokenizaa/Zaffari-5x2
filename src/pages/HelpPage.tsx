@@ -165,7 +165,7 @@ export function HelpPage({
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="font-mono tabular-nums text-[11px] opacity-80 shrink-0">
+                    <span className="font-mono tabular-nums text-xs opacity-80 shrink-0">
                       {String(mod.id).padStart(2, '0')}.
                     </span>
                     <span className="truncate">{mod.shortTitle}</span>
@@ -193,7 +193,7 @@ export function HelpPage({
         <article className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
             <div>
-              <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
                 Módulo {activeModule.id} de {HELP_MODULES.length} · Vídeo em {activeModule.videoTimestampLabel}
               </div>
               <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100 mt-0.5">
@@ -249,7 +249,7 @@ export function HelpPage({
                     caption: activeModule.screenshotCaption,
                   })
                 }
-                className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-slate-900/85 text-white rounded hover:bg-slate-900 transition-colors"
+                className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-slate-900/85 text-white rounded hover:bg-slate-900 transition-colors"
               >
                 <Maximize2 className="w-3.5 h-3.5" />
                 Ampliar imagem
@@ -396,12 +396,12 @@ export function HelpPage({
                 />
               </video>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              Observação técnica: o arquivo MP4 reproduz capturas reais em 1920×1080 do aplicativo em operação com texto explicativo e legendas em português embutidas (o ambiente local de compilação não dispõe de sintetizador de voz TTS para trilha sonora falada; o roteiro completo cronometrado está disponível abaixo e nos downloads .srt/.txt).
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Áudio e acessibilidade: o vídeo MP4 em 1920×1080 conta com <strong>narração falada em português (PT-BR)</strong> apresentando cada módulo, além de legendas sincronizadas (.vtt embutido) e downloads independentes do arquivo .srt e do roteiro completo (.txt).
             </p>
           </div>
 
-          <div className="xl:col-span-5 border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-100 dark:divide-slate-800 max-h-[420px] overflow-y-auto">
+          <div className="xl:col-span-5 border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-100 dark:divide-slate-800 max-h-[440px] overflow-y-auto">
             {VIDEO_CHAPTERS.map((ch) => {
               const active = ch.moduleId === activeChapterId;
               return (
@@ -423,11 +423,11 @@ export function HelpPage({
                     >
                       {ch.title}
                     </span>
-                    <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
                       {ch.timestamp}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
                     {ch.narrationText}
                   </p>
                 </button>

@@ -10,8 +10,15 @@
 @layer base {
   html {
     font-family: var(--font-sans);
+    font-size: 18px;
     color: #0f172a;
     background-color: #f8fafc;
+  }
+
+  @media (min-width: 1024px) {
+    html {
+      font-size: 18.5px;
+    }
   }
 
   html.dark {

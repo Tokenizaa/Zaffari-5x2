@@ -429,7 +429,7 @@ export function ConfigPage({
                           className="h-4 w-4 accent-blue-900"
                         />
                       </td>
-                      <td className="py-2 pl-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      <td className="py-2 pl-2 text-xs text-slate-500 dark:text-slate-400">
                         {row?.closesNextDay
                           ? 'Fecha após 00:00 (+1 dia)'
                           : row?.notes || (dayType === 'holiday' && !row?.openTime ? 'Não publicado' : '—')}
@@ -450,7 +450,7 @@ export function ConfigPage({
 
             <form onSubmit={handleAddSpecialDate} className="flex flex-wrap items-end gap-2 text-xs">
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">Data</label>
+                <label className="block text-xs text-slate-500 mb-1">Data</label>
                 <input
                   type="date"
                   value={spDate}
@@ -459,7 +459,7 @@ export function ConfigPage({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">Descrição</label>
+                <label className="block text-xs text-slate-500 mb-1">Descrição</label>
                 <input
                   type="text"
                   value={spDesc}
@@ -558,7 +558,7 @@ export function ConfigPage({
 
             {/* Provenance Summary */}
             <div
-              className={`p-3 rounded-md border text-[11px] space-y-1 ${
+              className={`p-3 rounded-md border text-xs space-y-1 ${
                 activeRuleTemplate.validationStatus === 'homologated'
                   ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-950 dark:text-emerald-200'
                   : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-950 dark:text-amber-200'
@@ -595,7 +595,7 @@ export function ConfigPage({
 
             {/* Journey Consistency Check */}
             {!journeyConsistency.consistent ? (
-              <div className="flex items-start gap-2 p-3 rounded-md border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-900 dark:text-red-200 text-[11px]">
+              <div className="flex items-start gap-2 p-3 rounded-md border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-900 dark:text-red-200 text-xs">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <div>
                   <div className="font-semibold">Regra matematicamente inconsistente ({journeyConsistency.ruleCode})</div>
@@ -603,7 +603,7 @@ export function ConfigPage({
                 </div>
               </div>
             ) : (
-              <div className="text-[11px] text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md px-3 py-2 font-mono tabular-nums">
+              <div className="text-xs text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md px-3 py-2 font-mono tabular-nums">
                 {journeyConsistency.effectiveNote}
               </div>
             )}
@@ -712,7 +712,7 @@ export function ConfigPage({
             </div>
 
             <div className="space-y-2.5 pt-1">
-              <div className="flex items-start gap-2.5 p-3 rounded-md border border-blue-200 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/30 text-[11px] text-slate-800 dark:text-slate-200">
+              <div className="flex items-start gap-2.5 p-3 rounded-md border border-blue-200 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/30 text-xs text-slate-800 dark:text-slate-200">
                 <ShieldCheck className="w-4 h-4 text-blue-900 dark:text-blue-400 shrink-0 mt-0.5" />
                 <div>
                   <div className="font-semibold text-blue-950 dark:text-blue-200">
