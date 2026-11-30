@@ -336,7 +336,6 @@ export function ResultsPage({
           a.workDate === selectedCoverage.workDate &&
           a.assignmentType === 'work'
         )
-        .filter((a) => !(a.shiftStart && a.shiftEnd && a.shiftStart <= selectedCoverage.slotStart && a.shiftEnd >= selectedCoverage.slotEnd))
         .sort((a, b) => (a.shiftStart || '').localeCompare(b.shiftStart || ''))
     : [];
 
@@ -997,7 +996,7 @@ export function ResultsPage({
                   </div>
                   <button type="button" onClick={() => setSelectedCoverage(null)} className="text-xs font-medium text-amber-900 dark:text-amber-200 hover:underline">Fechar</button>
                 </div>
-                <p className="text-xs text-amber-900 dark:text-amber-200">Selecione alguém do mesmo setor que já trabalha neste dia. O turno abrirá na planilha para edição; confira a prévia das regras antes de salvar.</p>
+                <p className="text-xs text-amber-900 dark:text-amber-200">Faixa a cobrir: <strong>{selectedCoverage.slotStart}–{selectedCoverage.slotEnd}</strong>. O turno precisa abranger todo esse horário; se o intervalo cair nessa faixa, ajuste-o também. Selecione alguém do setor para abrir a edição diretamente na planilha. As regras serão recalculadas antes de salvar.</p>
                 {coverageCandidates.length > 0 ? (
                   <div className="divide-y divide-amber-200 dark:divide-amber-900 rounded border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900">
                     {coverageCandidates.map((candidate) => (
@@ -1005,8 +1004,9 @@ export function ResultsPage({
                         <div className="min-w-0">
                           <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">{candidate.employeeName || 'Funcionário'}</div>
                           <div className="text-xs font-mono text-slate-600 dark:text-slate-400">Turno atual: {candidate.shiftStart}–{candidate.shiftEnd}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">{candidate.shiftStart && candidate.shiftEnd && candidate.shiftStart <= selectedCoverage.slotStart && candidate.shiftEnd >= selectedCoverage.slotEnd ? 'O turno já abrange a faixa; verifique o intervalo.' : 'O horário atual não cobre toda a faixa.'}</div>
                         </div>
-                        <button type="button" onClick={() => { const dateIndex = dates.indexOf(candidate.workDate); setWeekIndex(Math.max(0, Math.floor(dateIndex / 7))); setSubTab('grid'); setEditingCell(candidate); }} className="px-3 py-1.5 rounded bg-blue-900 hover:bg-blue-800 text-white text-xs font-semibold">Editar turno</button>
+                        <button type="button" onClick={() => { const dateIndex = dates.indexOf(candidate.workDate); setWeekIndex(Math.max(0, Math.floor(dateIndex / 7))); setSelectedCoverage(null); setSubTab('grid'); setEditingCell(candidate); }} className="px-3 py-1.5 rounded bg-blue-900 hover:bg-blue-800 text-white text-xs font-semibold">Editar turno</button>
                       </div>
                     ))}
                   </div>
