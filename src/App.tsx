@@ -163,21 +163,6 @@ export default function App() {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
-  // Persiste somente configurações operacionais reais; dados de demonstração e escalas
-  // temporárias continuam isolados e não são gravados como operação da unidade.
-  useEffect(() => {
-    try {
-      const snapshot: PersistedUnitConfig = {
-        realUnits,
-        selectedRealUnitId,
-        realSectorsByUnit,
-        laborConfig,
-      };
-      window.localStorage.setItem(UNIT_CONFIG_STORAGE_KEY, JSON.stringify(snapshot));
-    } catch (error) {
-      console.error('Não foi possível salvar as configurações locais da unidade.', error);
-    }
-  }, [realUnits, selectedRealUnitId, realSectorsByUnit, laborConfig]);
 
   // Real operational state (isolated from Demo and per Unit)
   const [realUnits, setRealUnits] = useState<Unit[]>(() => readPersistedUnitConfig().realUnits || buildInitialUnits());
@@ -216,6 +201,22 @@ export default function App() {
     weeklyRestDaysRequired: 2,
     customRuleValidationStatus: 'homologated',
   }));
+
+  // Persiste somente configurações operacionais reais; dados de demonstração e escalas
+  // temporárias continuam isolados e não são gravados como operação da unidade.
+  useEffect(() => {
+    try {
+      const snapshot: PersistedUnitConfig = {
+        realUnits,
+        selectedRealUnitId,
+        realSectorsByUnit,
+        laborConfig,
+      };
+      window.localStorage.setItem(UNIT_CONFIG_STORAGE_KEY, JSON.stringify(snapshot));
+    } catch (error) {
+      console.error('Não foi possível salvar as configurações locais da unidade.', error);
+    }
+  }, [realUnits, selectedRealUnitId, realSectorsByUnit, laborConfig]);
 
   function openHelp(moduleId?: number) {
     if (typeof moduleId === 'number') setHelpModuleId(moduleId);
