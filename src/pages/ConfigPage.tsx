@@ -364,7 +364,7 @@ export function ConfigPage({
             {unit.verificationStatus === 'verified_operational' ? 'Horários confirmados' : 'Horários de referência — confirme com a unidade'} ·{' '}
             {unit.userModified ? 'Editado manualmente' : 'Sem edição manual'}
           </div>
-          <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">Configurações salvas automaticamente neste dispositivo.</p>
+          <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">Horários, setores e demanda salvos automaticamente neste dispositivo.</p>
         </div>
         <select
           value={unit.id}
