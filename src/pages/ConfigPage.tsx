@@ -323,11 +323,11 @@ export function ConfigPage({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+          <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight break-words">
             Configuração da loja
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Configure esta loja em três etapas: funcionamento, setores e pessoas por faixa, regras de jornada.
+          <p className="text-sm leading-5 text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
+            Defina horários, setores, quantidade de pessoas por período e regras desta unidade.
           </p>
         </div>
 
@@ -380,7 +380,7 @@ export function ConfigPage({
 
       <div className="space-y-6">
         {/* Operating Hours + Special Dates */}
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-5">
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 sm:p-5 space-y-4 sm:space-y-5">
           <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
             <Clock className="w-4 h-4 text-blue-900 dark:text-blue-400 shrink-0" />
             <div>
@@ -535,7 +535,7 @@ export function ConfigPage({
       </div>
 
       {/* Sectors & Demand Configuration */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-blue-900 dark:text-blue-400 shrink-0" />
