@@ -542,7 +542,7 @@ export function ConfigPage({
                 2. Setores e pessoas necessárias por horário
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Cadastre somente os setores que realmente existem nesta loja. Em cada faixa, informe quantas pessoas precisam estar trabalhando ao mesmo tempo.
+                Cadastre somente os setores que realmente existem nesta loja. Em cada faixa, informe quantas pessoas precisam estar trabalhando ao mesmo tempo. Mínimo = necessário para operar; desejado = quadro ideal.
               </p>
             </div>
           </div>
@@ -625,8 +625,8 @@ export function ConfigPage({
               <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
                 <tr>
                   <th className="py-2 pr-3 font-semibold">Dias</th>
-                  <th className="py-2 px-2 font-semibold">Horário inicial</th>
-                  <th className="py-2 px-2 font-semibold">Horário final</th>
+                  <th className="py-2 px-2 font-semibold">Início da faixa</th>
+                  <th className="py-2 px-2 font-semibold">Fim da faixa</th>
                   <th className="py-2 px-2 font-semibold">Pessoas mínimas</th>
                   <th className="py-2 px-2 font-semibold">Pessoas desejadas</th>
                   <th className="py-2 pl-2 font-semibold text-right">Remover</th>
@@ -712,7 +712,7 @@ export function ConfigPage({
       </section>
 
         {/* Parameterized Labor Rules */}
-        <section className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
           <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
             <Scale className="w-4 h-4 text-blue-900 dark:text-blue-400 shrink-0" />
             <div>
@@ -926,9 +926,10 @@ export function ConfigPage({
                   className="h-4 w-4 accent-blue-900 mt-0.5"
                 />
                 <span className="text-slate-700 dark:text-slate-300">
-                  Exigir cobertura mínima como restrição rígida (marca escala como inviável se houver déficit)
+                  Tratar falta de cobertura mínima como impedimento para gerar a escala
                 </span>
               </label>
+              <p className="ml-6 text-xs text-slate-500 dark:text-slate-400">Desativado: a escala pode ser gerada com cobertura pendente para ajuste. Ativado: qualquer déficit mínimo impede a geração como solução viável.</p>
             </div>
           </div>
         </section>
