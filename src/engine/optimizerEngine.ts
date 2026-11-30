@@ -601,7 +601,9 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
               input.specialDates,
               maxDailyEmp,
               weekPhase.minBreakMinutesForOver6h,
-              input.strategy !== 'preserve_current'
+              // Feasibility must consider valid alternatives even when the
+              // selected strategy prefers preserving habitual shifts.
+              true
             );
             if (cands.length === 0) blockedIndices.push(i);
           }
