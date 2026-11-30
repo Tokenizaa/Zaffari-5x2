@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type {
   DayType,
+  Employee,
   LaborRuleVersion,
   Sector,
   Unit,
@@ -35,6 +36,7 @@ interface ConfigPageProps {
   laborConfig: LaborConfigState;
   onChangeLaborConfig: (next: LaborConfigState) => void;
   sectors: Sector[];
+  employees: Employee[];
   onChangeSectors: (next: Sector[]) => void;
   onBackToGenerate: () => void;
   onOpenHelp?: (moduleId: number) => void;
@@ -60,6 +62,7 @@ export function ConfigPage({
   laborConfig,
   onChangeLaborConfig,
   sectors,
+  employees,
   onChangeSectors,
   onBackToGenerate,
   onOpenHelp,
@@ -82,6 +85,9 @@ export function ConfigPage({
   }, [sectors, selectedSectorId]);
 
   const activeSector = sectors.find((s) => s.id === selectedSectorId) || sectors[0];
+  const activeSectorEmployees = activeSector
+    ? employees.filter((employee) => employee.active && employee.unitId === unit.id && employee.sectorId === activeSector.id)
+    : [];
 
   const isCeilingMode =
     laborConfig.transitionPhase === 'auto_normative' ||
@@ -237,16 +243,15 @@ export function ConfigPage({
       openTime: hours.find((h) => h.dayType === 'monday')?.openTime || '07:30',
       closeTime: hours.find((h) => h.dayType === 'monday')?.closeTime || '22:00',
       active: true,
-      requirements: [
-        { dayType: 'weekday', slotStart: '08:00', slotEnd: '14:00', minStaff: 1, idealStaff: 2 },
-        { dayType: 'weekday', slotStart: '14:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-        { dayType: 'saturday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-        { dayType: 'sunday', slotStart: '08:00', slotEnd: '20:00', minStaff: 1, idealStaff: 2 },
-      ],
+      requirements: [],
     };
     onChangeSectors([...sectors, newSec]);
     setSelectedSectorId(newSec.id);
     setNewSectorName('');
+  }
+
+  function updateSectorName(sectorId: string, name: string) {
+    onChangeSectors(sectors.map((sector) => sector.id === sectorId ? { ...sector, name } : sector));
   }
 
   function handleDeleteSector(secId: string) {
@@ -271,6 +276,9 @@ export function ConfigPage({
           if (field === 'minStaff' && Number(value) > next.idealStaff) {
             next.idealStaff = Number(value);
           }
+          if (field === 'idealStaff' && Number(value) < next.minStaff) {
+            next.minStaff = Number(value);
+          }
           return next;
         });
         return { ...sec, requirements: nextReqs };
@@ -288,10 +296,10 @@ export function ConfigPage({
                 ...sec.requirements,
                 {
                   dayType: 'weekday',
-                  slotStart: '08:00',
-                  slotEnd: '18:00',
-                  minStaff: 1,
-                  idealStaff: 2,
+                  slotStart: activeSector?.openTime || hours.find((h) => h.dayType === 'monday')?.openTime || '07:30',
+                  slotEnd: activeSector?.closeTime || hours.find((h) => h.dayType === 'monday')?.closeTime || '22:00',
+                  minStaff: 0,
+                  idealStaff: 0,
                 },
               ],
             }
@@ -368,17 +376,17 @@ export function ConfigPage({
         </select>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="space-y-6">
         {/* Operating Hours + Special Dates */}
-        <section className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-5">
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-5">
           <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
             <Clock className="w-4 h-4 text-blue-900 dark:text-blue-400 shrink-0" />
             <div>
               <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Funcionamento da unidade
+                1. Horário de funcionamento da loja
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Horários de abertura/fechamento separados dos turnos individuais.
+                Informe quando esta loja abre e fecha em cada dia. Isso limita os turnos possíveis, mas não define a jornada dos funcionários.
               </p>
             </div>
           </div>
@@ -522,13 +530,194 @@ export function ConfigPage({
           </div>
         </section>
 
+      </div>
+
+      {/* Sectors & Demand Configuration */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-blue-900 dark:text-blue-400 shrink-0" />
+            <div>
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                2. Setores e pessoas necessárias por horário
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Cadastre somente os setores que realmente existem nesta loja. Em cada faixa, informe quantas pessoas precisam estar trabalhando ao mesmo tempo.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleCreateSector} className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={newSectorName}
+              onChange={(e) => setNewSectorName(e.target.value)}
+              placeholder="Novo setor (ex.: Hortifrúti)"
+              className="px-3 py-1.5 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md"
+            />
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 dark:bg-blue-700 rounded-md whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" /> Criar setor
+            </button>
+          </form>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {sectors.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSelectedSectorId(s.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                  activeSector?.id === s.id
+                    ? 'bg-blue-900 text-white border-blue-900 dark:bg-blue-700 dark:border-blue-700'
+                    : 'bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                {s.name} · {employees.filter((employee) => employee.active && employee.unitId === unit.id && employee.sectorId === s.id).length} pessoas
+              </button>
+            ))}
+          </div>
+
+          {activeSector && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => addRequirementSlot(activeSector.id)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-900 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 rounded-md whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" /> Nova faixa horária
+              </button>
+              {sectors.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteSector(activeSector.id)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-400 border border-red-200 dark:border-red-900 rounded-md whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Excluir setor
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {activeSector && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="text-xs font-medium text-slate-700 dark:text-slate-300">Nome do setor
+                  <input value={activeSector.name} onChange={(e) => updateSectorName(activeSector.id, e.target.value)} className="ml-2 w-44 px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded" />
+                </label>
+                <div className="text-xs text-slate-600 dark:text-slate-400"><strong className="text-slate-900 dark:text-slate-100">{activeSectorEmployees.length}</strong> funcionários ativos cadastrados</div>
+                <div className="text-xs text-slate-600 dark:text-slate-400"><strong className="text-slate-900 dark:text-slate-100">{activeSector.requirements.length}</strong> faixas de demanda</div>
+              </div>
+            </div>
+            {activeSector.requirements.length === 0 && (
+              <div className="rounded-md border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 p-3 text-xs text-amber-950 dark:text-amber-200">
+                A necessidade de pessoal deste setor ainda não foi configurada. Nenhuma quantidade será presumida. Clique em “Nova faixa horária” e informe o mínimo e o ideal reais.
+              </div>
+            )}
+            <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
+                <tr>
+                  <th className="py-2 pr-3 font-semibold">Dias</th>
+                  <th className="py-2 px-2 font-semibold">Horário inicial</th>
+                  <th className="py-2 px-2 font-semibold">Horário final</th>
+                  <th className="py-2 px-2 font-semibold">Pessoas mínimas</th>
+                  <th className="py-2 px-2 font-semibold">Pessoas desejadas</th>
+                  <th className="py-2 pl-2 font-semibold text-right">Remover</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {activeSector.requirements.map((req, idx) => (
+                  <tr key={idx}>
+                    <td className="py-2 pr-3">
+                      <select
+                        value={req.dayType}
+                        onChange={(e) => updateRequirement(activeSector.id, idx, 'dayType', e.target.value)}
+                        className="px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded text-xs"
+                      >
+                        <option value="weekday">Dia útil (Seg–Sex)</option>
+                        <option value="saturday">Sábado</option>
+                        <option value="sunday">Domingo</option>
+                        <option value="holiday">Feriado</option>
+                      </select>
+                    </td>
+                    <td className="py-2 px-2">
+                      <input
+                        type="time"
+                        value={req.slotStart}
+                        onChange={(e) => updateRequirement(activeSector.id, idx, 'slotStart', e.target.value)}
+                        className="px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded font-mono tabular-nums"
+                      />
+                    </td>
+                    <td className="py-2 px-2">
+                      <input
+                        type="time"
+                        value={req.slotEnd}
+                        onChange={(e) => updateRequirement(activeSector.id, idx, 'slotEnd', e.target.value)}
+                        className="px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded font-mono tabular-nums"
+                      />
+                    </td>
+                    <td className="py-2 px-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={50}
+                        value={req.minStaff}
+                        onChange={(e) =>
+                          updateRequirement(activeSector.id, idx, 'minStaff', Math.max(0, Number(e.target.value) || 0))
+                        }
+                        className="w-20 px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded font-mono tabular-nums"
+                      />
+                    </td>
+                    <td className="py-2 px-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={50}
+                        value={req.idealStaff}
+                        onChange={(e) =>
+                          updateRequirement(activeSector.id, idx, 'idealStaff', Math.max(0, Number(e.target.value) || 0))
+                        }
+                        className="w-20 px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded font-mono tabular-nums"
+                      />
+                    </td>
+                    <td className="py-2 pl-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => removeRequirementSlot(activeSector.id, idx)}
+                        className="p-1.5 text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded"
+                        title="Remover faixa"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            </div>
+          </div>
+        )}
+        {!activeSector && (
+          <div className="rounded-md border border-dashed border-slate-300 dark:border-slate-700 p-5 text-sm text-slate-600 dark:text-slate-400">
+            Nenhum setor cadastrado nesta loja. Crie os setores reais acima ou importe uma planilha de funcionários; os setores identificados na importação serão cadastrados automaticamente.
+          </div>
+        )}
+      </section>
+
         {/* Parameterized Labor Rules */}
         <section className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
           <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
             <Scale className="w-4 h-4 text-blue-900 dark:text-blue-400 shrink-0" />
             <div>
               <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Regras trabalhistas parametrizáveis
+                3. Regras trabalhistas
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Rastreabilidade normativa e separação entre regra homologada e pendente.
@@ -743,164 +932,7 @@ export function ConfigPage({
             </div>
           </div>
         </section>
-      </div>
 
-      {/* Sectors & Demand Configuration */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
-          <div className="flex items-center gap-2">
-            <Layers className="w-4 h-4 text-blue-900 dark:text-blue-400 shrink-0" />
-            <div>
-              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Demanda operacional por setor e faixa horária
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Padrão inicial editável da aplicação (4 setores base) ou ajustado pela importação. Configure mínimo e ideal por faixa.
-              </p>
-            </div>
-          </div>
-
-          <form onSubmit={handleCreateSector} className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              value={newSectorName}
-              onChange={(e) => setNewSectorName(e.target.value)}
-              placeholder="Novo setor (ex.: Hortifrúti)"
-              className="px-3 py-1.5 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md"
-            />
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 dark:bg-blue-700 rounded-md whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" /> Criar setor
-            </button>
-          </form>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {sectors.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setSelectedSectorId(s.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${
-                  activeSector?.id === s.id
-                    ? 'bg-blue-900 text-white border-blue-900 dark:bg-blue-700 dark:border-blue-700'
-                    : 'bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-                }`}
-              >
-                {s.name} ({s.requirements.length})
-              </button>
-            ))}
-          </div>
-
-          {activeSector && (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => addRequirementSlot(activeSector.id)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-900 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 rounded-md whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" /> Nova faixa horária
-              </button>
-              {sectors.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => handleDeleteSector(activeSector.id)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-400 border border-red-200 dark:border-red-900 rounded-md whitespace-nowrap"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Excluir setor
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
-        {activeSector && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
-                <tr>
-                  <th className="py-2 pr-3 font-semibold">Dia / Tipo</th>
-                  <th className="py-2 px-2 font-semibold">Horário inicial</th>
-                  <th className="py-2 px-2 font-semibold">Horário final</th>
-                  <th className="py-2 px-2 font-semibold">Mínimo</th>
-                  <th className="py-2 px-2 font-semibold">Ideal</th>
-                  <th className="py-2 pl-2 font-semibold text-right">Remover</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {activeSector.requirements.map((req, idx) => (
-                  <tr key={idx}>
-                    <td className="py-2 pr-3">
-                      <select
-                        value={req.dayType}
-                        onChange={(e) => updateRequirement(activeSector.id, idx, 'dayType', e.target.value)}
-                        className="px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded text-xs"
-                      >
-                        <option value="weekday">Dia útil (Seg–Sex)</option>
-                        <option value="saturday">Sábado</option>
-                        <option value="sunday">Domingo</option>
-                      </select>
-                    </td>
-                    <td className="py-2 px-2">
-                      <input
-                        type="time"
-                        value={req.slotStart}
-                        onChange={(e) => updateRequirement(activeSector.id, idx, 'slotStart', e.target.value)}
-                        className="px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded font-mono tabular-nums"
-                      />
-                    </td>
-                    <td className="py-2 px-2">
-                      <input
-                        type="time"
-                        value={req.slotEnd}
-                        onChange={(e) => updateRequirement(activeSector.id, idx, 'slotEnd', e.target.value)}
-                        className="px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded font-mono tabular-nums"
-                      />
-                    </td>
-                    <td className="py-2 px-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={50}
-                        value={req.minStaff}
-                        onChange={(e) =>
-                          updateRequirement(activeSector.id, idx, 'minStaff', Math.max(0, Number(e.target.value) || 0))
-                        }
-                        className="w-20 px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded font-mono tabular-nums"
-                      />
-                    </td>
-                    <td className="py-2 px-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={50}
-                        value={req.idealStaff}
-                        onChange={(e) =>
-                          updateRequirement(activeSector.id, idx, 'idealStaff', Math.max(0, Number(e.target.value) || 0))
-                        }
-                        className="w-20 px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded font-mono tabular-nums"
-                      />
-                    </td>
-                    <td className="py-2 pl-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => removeRequirementSlot(activeSector.id, idx)}
-                        className="p-1.5 text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded"
-                        title="Remover faixa"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
     </div>
   );
 }
