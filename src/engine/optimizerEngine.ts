@@ -812,7 +812,6 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
             : maxDaily;
         const cappedDaily = remainingWeekly <= 0 ? 0 : Math.min(balancedTarget, remainingWeekly);
 
-        const allowFlex = input.strategy !== 'preserve_current';
         let candidates = buildShiftCandidates(
           emp,
           workDate,
@@ -820,8 +819,22 @@ export function runLocal5x2Optimizer(input: OptimizerInput): OptimizerOutput {
           input.specialDates,
           cappedDaily,
           datePhase.minBreakMinutesForOver6h,
-          allowFlex
+          input.strategy !== 'preserve_current'
         );
+
+        // Preserve the habitual shift when valid; if it violates a hard rule,
+        // retry with feasible alternatives instead of declaring a false infeasibility.
+        if (candidates.length === 0 && input.strategy === 'preserve_current') {
+          candidates = buildShiftCandidates(
+            emp,
+            workDate,
+            input.operatingHours,
+            input.specialDates,
+            cappedDaily,
+            datePhase.minBreakMinutesForOver6h,
+            true
+          );
+        }
 
         if (candidates.length === 0) {
           preInfeasibleReasons.push(

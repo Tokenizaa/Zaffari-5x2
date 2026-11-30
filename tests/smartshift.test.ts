@@ -1668,13 +1668,19 @@ describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecuti
     const demo = buildDemoScenarioData();
     const dates = enumerateDates(demo.startDate, demo.endDate);
 
+    const serverEmployees = demo.employees.map((emp) =>
+      emp.id === 'demo-emp-6'
+        ? { ...emp, habitualStart: '09:00', habitualEnd: '18:00' }
+        : emp
+    );
+
     for (const strategy of ['coverage_first', 'fairness_first', 'preserve_current', 'peak_reinforcement'] as const) {
       const localOut = runLocal5x2Optimizer({
         unitId: demo.unit.id,
         scenarioId: `sc-demo-local-${strategy}`,
         dates,
         sectors: demo.sectors,
-        employees: demo.employees,
+        employees: serverEmployees,
         operatingHours: demo.unit.operatingHours || [],
         specialDates: demo.unit.specialDates || [],
         laborRules: PORTARIA_2041_RULES,
@@ -1690,13 +1696,16 @@ describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecuti
       expect(
         localOut.validations.some((v) => v.ruleCode === 'EMP-RESTRICTION-MORNING')
       ).toBe(false);
+      const localFelipe = localOut.assignments.filter(
+        (a) => a.employeeId === 'demo-emp-6' && a.assignmentType === 'work'
+      );
+      expect(localFelipe.length).toBeGreaterThan(0);
+      for (const assignment of localFelipe) {
+        expect(assignment.shiftStart).toBeLessThanOrEqual('09:30');
+        expect(assignment.shiftEnd).toBeLessThanOrEqual('17:30');
+      }
     }
 
-    const serverEmployees = demo.employees.map((emp) =>
-      emp.id === 'demo-emp-6'
-        ? { ...emp, habitualStart: '09:00', habitualEnd: '18:00' }
-        : emp
-    );
     const serverOut = await runOptimizationEngine({
       unitId: demo.unit.id,
       scenarioId: 'sc-demo-server',
