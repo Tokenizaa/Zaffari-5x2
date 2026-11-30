@@ -165,7 +165,7 @@ export default function App() {
 
 
   // Real operational state (isolated from Demo and per Unit)
-  const [realUnits, setRealUnits] = useState<Unit[]>(() => readPersistedUnitConfig().realUnits || buildInitialUnits());
+  const [realUnits, setRealUnits] = useState<Unit[]>(() => (readPersistedUnitConfig().realUnits?.length ? readPersistedUnitConfig().realUnits! : buildInitialUnits()));
   const [selectedRealUnitId, setSelectedRealUnitId] = useState<string>(
     () => buildInitialUnits()[0].id
   );
