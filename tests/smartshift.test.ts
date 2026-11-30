@@ -1540,7 +1540,7 @@ describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecuti
     expect(out.explainability.unconfiguredSectors).toContain('Estoque Sem Demanda');
   });
 
-  it('31. Faixa com mínimo e ideal zerados continua sem demanda configurada', () => {
+  it('27-A. Faixa com mínimo e ideal zerados continua sem demanda configurada', () => {
     const unit = buildInitialUnits()[0];
     const sector: Sector = {
       id: 'sec-zero-demand',
