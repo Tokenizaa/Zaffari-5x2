@@ -467,32 +467,37 @@ export function ResultsPage({
       )}
 
       {(run.generationStatus === 'valid_with_caveats' || run.generationStatus === 'incomplete') && (
-        <div className="flex items-start gap-2.5 p-3.5 text-xs text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md">
-          <Info className="w-4 h-4 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <div>
-              <strong>{statusLabel}:</strong>{' '}
-              {run.generationStatus === 'incomplete'
-                ? 'todas as regras trabalhistas obrigatórias e folgas não consecutivas foram respeitadas, porém há lacunas de cobertura operacional ou setores sem demanda configurada:'
-                : 'escala gerada sem violações operacionais diretas, porém com regra trabalhista pendente de validação jurídica:'}
-            </div>
-            {pendingLegalValidations.length > 0 && (
-              <div>
-                • Regra trabalhista selecionada marcada como <strong>pendente de validação jurídica</strong> (não representa homologação definitiva).
-              </div>
-            )}
-            {(run.result.explainability.unconfiguredSectors?.length || 0) > 0 && (
-              <div>
-                • Setor(es) sem demanda mínima configurada:{' '}
-                <strong>{run.result.explainability.unconfiguredSectors?.join(', ')}</strong>. Configure em Configurações para validar cobertura.
-              </div>
-            )}
-            {run.result.metrics.totalDeficitSlots > 0 && (
-              <div>
-                • Existem <strong>{run.result.metrics.totalDeficitSlots}</strong> faixa(s) horária(s) com cobertura abaixo do mínimo configurado (ver aba Cobertura).
-              </div>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 text-sm bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-md">
+          <div className="min-w-0 space-y-1">
+            <strong className="text-amber-950 dark:text-amber-100">
+              {run.generationStatus === 'incomplete' ? 'Cobertura precisa de ajuste' : 'Há uma regra pendente de conferência'}
+            </strong>
+            {run.generationStatus === 'incomplete' ? (
+              <>
+                <p className="text-xs text-amber-900 dark:text-amber-200">
+                  Os horários e as folgas respeitam as regras obrigatórias. Porém, faltam funcionários em <strong>{run.result.metrics.totalDeficitSlots} períodos</strong> da semana.
+                </p>
+                {(run.result.explainability.unconfiguredSectors?.length || 0) > 0 && (
+                  <p className="text-xs text-amber-900 dark:text-amber-200">
+                    Sem quantidade mínima definida: <strong>{run.result.explainability.unconfiguredSectors?.join(', ')}</strong>.
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="text-xs text-amber-900 dark:text-amber-200">
+                A escala foi gerada, mas há regra trabalhista aguardando conferência: {pendingLegalValidations.length}. Isso não significa que a escala foi homologada.
+              </p>
             )}
           </div>
+          {run.generationStatus === 'incomplete' && (
+            <button
+              type="button"
+              onClick={() => setSubTab('coverage')}
+              className="shrink-0 px-3 py-2 text-xs font-semibold text-amber-950 dark:text-amber-100 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-md hover:bg-amber-100 dark:hover:bg-slate-800"
+            >
+              Ver períodos com falta
+            </button>
+          )}
         </div>
       )}
 
@@ -532,7 +537,7 @@ export function ResultsPage({
                   : 'text-red-700 dark:text-red-400'
             }`}
           >
-            {statusLabel}
+            {run.generationStatus === 'incomplete' ? 'Cobertura pendente' : statusLabel}
           </div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
@@ -698,10 +703,10 @@ export function ResultsPage({
             <div className="flex flex-wrap items-end gap-3">
               <div>
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
-                  Ajuste manual: {editingCell.employeeName} ({editingCell.workDate})
+                  Editar turno — {editingCell.employeeName}
                 </div>
                 <div className="text-xs text-slate-600 dark:text-slate-400">
-                  Revalidação imediata de 8h/dia, 11h entrejornada, intervalo, folgas e cobertura.
+                  {editingCell.workDate} · Altere o horário abaixo e salve para conferir as regras automaticamente.
                 </div>
               </div>
 
@@ -785,7 +790,7 @@ export function ResultsPage({
                   disabled={hasPartialBreak}
                   className="px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 dark:bg-blue-700 dark:hover:bg-blue-600 disabled:opacity-40 rounded"
                 >
-                  Aplicar e revalidar
+                  Salvar alteração
                 </button>
                 <button
                   type="button"
@@ -805,29 +810,40 @@ export function ResultsPage({
             )}
 
             {liveEditPreview && !hasPartialBreak && (
-              <div
-                className={`p-2 rounded border text-xs font-medium ${
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className={`rounded-md border p-3 ${
                   liveEditPreview.empViolations.length > 0 || liveEditPreview.deltaMandatory > 0
-                    ? 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900 text-red-800 dark:text-red-300'
-                    : 'bg-white/80 dark:bg-slate-900 border-blue-200 dark:border-blue-800 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                Impacto previsto ao aplicar: violações rígidas totais ={' '}
-                <strong className="font-mono tabular-nums">{liveEditPreview.totalMandatory}</strong> (
-                {liveEditPreview.deltaMandatory >= 0 ? `+${liveEditPreview.deltaMandatory}` : liveEditPreview.deltaMandatory}
-                ) · faixas com déficit ={' '}
-                <strong className="font-mono tabular-nums">{liveEditPreview.totalDeficitSlots}</strong> (
-                {liveEditPreview.deltaDeficit >= 0 ? `+${liveEditPreview.deltaDeficit}` : liveEditPreview.deltaDeficit}
-                ).
-                {liveEditPreview.empViolations.length > 0 && (
-                  <ul className="mt-1 list-disc pl-4 space-y-0.5">
-                    {liveEditPreview.empViolations.map((ev, i) => (
-                      <li key={i}>
-                        <strong className="font-mono">[{ev.ruleCode}]</strong> {ev.message}
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                    ? 'border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200'
+                }`}>
+                  <div className="font-semibold">Regras do funcionário</div>
+                  <p className="mt-1">
+                    {liveEditPreview.empViolations.length > 0
+                      ? 'Este horário gera um conflito. Confira o aviso abaixo antes de salvar.'
+                      : liveEditPreview.deltaMandatory > 0
+                        ? 'Esta alteração cria um conflito com uma regra obrigatória.'
+                        : 'Nenhum novo conflito obrigatório foi identificado para este funcionário.'}
+                  </p>
+                  {liveEditPreview.empViolations.length > 0 && (
+                    <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                      {liveEditPreview.empViolations.map((ev, i) => (
+                        <li key={i}>{ev.message}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div className="rounded-md border border-slate-200 bg-white p-3 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                  <div className="font-semibold">Cobertura da loja</div>
+                  <p className="mt-1">
+                    {liveEditPreview.deltaDeficit > 0
+                      ? `Esta alteração aumenta em ${liveEditPreview.deltaDeficit} os períodos com falta de funcionários (total: ${liveEditPreview.totalDeficitSlots}).`
+                      : liveEditPreview.deltaDeficit < 0
+                        ? `Esta alteração reduz em ${Math.abs(liveEditPreview.deltaDeficit)} os períodos com falta de funcionários (restam: ${liveEditPreview.totalDeficitSlots}).`
+                        : liveEditPreview.totalDeficitSlots > 0
+                          ? `Esta alteração não muda a cobertura. Já existem ${liveEditPreview.totalDeficitSlots} períodos com falta na escala.`
+                          : 'A cobertura mínima continua atendida.'}
+                  </p>
+                </div>
               </div>
             )}
           </form>
