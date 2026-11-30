@@ -644,7 +644,6 @@ export function ConfigPage({
                         <option value="weekday">Dia útil (Seg–Sex)</option>
                         <option value="saturday">Sábado</option>
                         <option value="sunday">Domingo</option>
-                        <option value="holiday">Feriado</option>
                       </select>
                     </td>
                     <td className="py-2 px-2">
