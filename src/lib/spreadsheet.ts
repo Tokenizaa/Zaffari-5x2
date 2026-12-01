@@ -1122,5 +1122,7 @@ function triggerBlobDownload(blob: Blob, fileName: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // Keep the Blob URL alive long enough for the browser to begin the download.
+  // Revoking it synchronously can cancel downloads in Chromium-based browsers.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
