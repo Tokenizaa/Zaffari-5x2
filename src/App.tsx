@@ -206,13 +206,26 @@ export default function App() {
 
 
   // Real operational state (isolated from Demo and per Unit)
-  const [realUnits, setRealUnits] = useState<Unit[]>(() => (readPersistedUnitConfig().realUnits?.length ? readPersistedUnitConfig().realUnits! : buildInitialUnits()));
-  const [selectedRealUnitId, setSelectedRealUnitId] = useState<string>(
-    () => buildInitialUnits()[0].id
-  );
+  const [realUnits, setRealUnits] = useState<Unit[]>(() => {
+    const saved = readPersistedUnitConfig();
+    return saved.realUnits?.length ? saved.realUnits : buildInitialUnits();
+  });
+  const [selectedRealUnitId, setSelectedRealUnitId] = useState<string>(() => {
+    const saved = readPersistedUnitConfig();
+    const units = saved.realUnits?.length ? saved.realUnits : buildInitialUnits();
+    return units.some((unit) => unit.id === saved.selectedRealUnitId)
+      ? saved.selectedRealUnitId!
+      : units[0].id;
+  });
   const [realSectorsByUnit, setRealSectorsByUnit] = useState<Record<string, Sector[]>>(() => {
-    const first = buildInitialUnits()[0];
-    return { [first.id]: buildDefaultSectors(first) };
+    const saved = readPersistedUnitConfig();
+    const units = saved.realUnits?.length ? saved.realUnits : buildInitialUnits();
+    const stored = saved.realSectorsByUnit || {};
+    const initialUnit = units.find((unit) => unit.id === saved.selectedRealUnitId) || units[0];
+    const initialSectors = stored[initialUnit.id]?.length
+      ? stored[initialUnit.id]
+      : buildDefaultSectors(initialUnit);
+    return { ...stored, [initialUnit.id]: initialSectors };
   });
   const [realEmployees, setRealEmployees] = useState<Employee[]>([]);
   const [startDate, setStartDate] = useState<string>('2026-12-21');
