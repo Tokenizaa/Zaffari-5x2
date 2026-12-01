@@ -19,6 +19,7 @@ import type { LaborConfigState } from '../types/zaffari5x2';
 import {
   autoDetectColumnMapping,
   computeImportSummary,
+  getImportUnitScopeIssue,
   detectEmployeesSheetName,
   downloadStandardTemplate,
   extractEmployeesFromRows,
@@ -165,6 +166,16 @@ export function GeneratePage({
   const importSummary = useMemo(
     () => computeImportSummary(importedRows, workbook),
     [importedRows, workbook]
+  );
+  const importUnitScopeIssue = useMemo(
+    () =>
+      selectedUnit
+        ? getImportUnitScopeIssue(
+            [...importedRows, ...(workbook?.demandsImported || []), ...(workbook?.operatingHoursImported || [])],
+            selectedUnit.name
+          )
+        : null,
+    [importedRows, workbook, selectedUnit]
   );
 
   const activeHeaders = useMemo(() => {
@@ -637,6 +648,14 @@ export function GeneratePage({
             <span>{importFeedback}</span>
           </div>
         )}
+        {importUnitScopeIssue && (
+          <div role="alert" className="flex items-start gap-2.5 p-3.5 text-xs text-red-800 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 rounded-md">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              <strong>Importação bloqueada por unidade.</strong> {importUnitScopeIssue}
+            </span>
+          </div>
+        )}
 
         {/* Column Mapping Panel */}
         {workbook && showMapping && (
@@ -907,7 +926,7 @@ export function GeneratePage({
             <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
               <button
                 type="button"
-                disabled={importSummary.validCount === 0}
+                disabled={importSummary.validCount === 0 || Boolean(importUnitScopeIssue)}
                 onClick={() => {
                   onConfirmImportToRoster('append');
                   setImportFeedback(
@@ -920,7 +939,7 @@ export function GeneratePage({
               </button>
               <button
                 type="button"
-                disabled={importSummary.validCount === 0}
+                disabled={importSummary.validCount === 0 || Boolean(importUnitScopeIssue)}
                 onClick={() => {
                   onConfirmImportToRoster('replace');
                   setImportFeedback(
