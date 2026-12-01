@@ -206,7 +206,7 @@ export function Layout({
       {/* Desktop Fixed Sidebar */}
       <aside
         className={`hidden lg:block shrink-0 sticky top-0 h-screen transition-all duration-150 ${
-          collapsed ? 'w-16' : 'w-60'
+          collapsed ? 'w-16' : 'w-52'
         }`}
       >
         {renderSidebarInner(false)}
