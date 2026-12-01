@@ -808,6 +808,7 @@ export default function App() {
           laborConfig={laborConfig}
           onChangeLaborConfig={setLaborConfig}
           activeEmployees={activeEmployees}
+          sectors={activeSectors}
           dataMode={dataMode}
           workbook={workbook}
           selectedSheetName={selectedSheetName}
