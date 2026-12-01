@@ -44,6 +44,7 @@ interface GeneratePageProps {
   laborConfig: LaborConfigState;
   onChangeLaborConfig: (next: LaborConfigState) => void;
   activeEmployees: Employee[];
+  sectors: Sector[];
   dataMode: 'real' | 'demo';
   workbook: ImportedWorkbookBundle | null;
   selectedSheetName: string;
@@ -81,6 +82,7 @@ export function GeneratePage({
   laborConfig,
   onChangeLaborConfig,
   activeEmployees,
+  sectors,
   dataMode,
   workbook,
   selectedSheetName,
@@ -319,7 +321,7 @@ export function GeneratePage({
               className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-900 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              Configurar funcionamento, demanda e regras
+              Verificar configurações da loja
             </button>
           </div>
         </div>
@@ -373,8 +375,21 @@ export function GeneratePage({
                   {selectedUnit.isDemo
                     ? 'Unidade demonstrativa fictícia'
                     : `Dados oficiais (${selectedUnit.sourceName})${
-                        selectedUnit.userModified ? ' · editado manualmente na sessão' : ''
+                        selectedUnit.userModified ? ' · editado manualmente' : ''
                       }`}
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2 font-sans">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    {sectors.length} setores sugeridos · {sectors.filter((sector) => sector.requirements.length > 0).length} com demanda configurada
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenConfig}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-2.5 py-1.5 font-semibold text-blue-900 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    Verificar configurações da loja
+                  </button>
                 </div>
               </div>
             )}
