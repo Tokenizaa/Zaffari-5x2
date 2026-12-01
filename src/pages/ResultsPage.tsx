@@ -57,6 +57,41 @@ export function getGenerationStatusLabel(status: GenerationStatus): string {
   }
 }
 
+export interface CoverageSummary {
+  percentage: number | null;
+  detail: string;
+}
+
+export function summarizeCoverage(
+  coverage: ReadonlyArray<{ deficit: number }>,
+  unconfiguredSectors: readonly string[] = []
+): CoverageSummary {
+  if (coverage.length === 0) {
+    return { percentage: null, detail: 'Sem demanda configurada' };
+  }
+
+  const metSlots = coverage.filter((slot) => slot.deficit === 0).length;
+  return {
+    percentage: Math.round((metSlots / coverage.length) * 100),
+    detail: unconfiguredSectors.length > 0
+      ? `${unconfiguredSectors.length} setor(es) sem demanda`
+      : `${coverage.filter((slot) => slot.deficit > 0).length} déficit(s)`,
+  };
+}
+
+export function getIncompleteCoverageMessage(
+  totalDeficitSlots: number,
+  unconfiguredSectors: readonly string[]
+): string {
+  if (totalDeficitSlots > 0) {
+    return `Os horários e as folgas respeitam as regras obrigatórias. Porém, faltam funcionários em ${totalDeficitSlots} períodos da semana.`;
+  }
+  if (unconfiguredSectors.length > 0) {
+    return `A demanda mínima ainda não foi configurada para: ${unconfiguredSectors.join(', ')}. Configure o mínimo e o ideal por faixa horária em Configurações para avaliar a cobertura.`;
+  }
+  return 'A cobertura mínima não foi confirmada para este período. Revise as configurações da loja e as validações.';
+}
+
 export function ResultsPage({
   run,
   history,
@@ -228,6 +263,8 @@ export function ResultsPage({
   const isInvalidScale =
     run.generationStatus === 'invalid' || mandatoryViolations.length > 0;
   const periodLabel = `${run.startDate} a ${run.endDate}`;
+  const unconfiguredSectors = run.result.explainability.unconfiguredSectors || [];
+  const coverageSummary = summarizeCoverage(run.result.coverage, unconfiguredSectors);
 
   async function handleExportExcel(allowInvalidAudit = false) {
     if (!run || !hasExportableRows) return;
@@ -339,11 +376,7 @@ export function ResultsPage({
         .sort((a, b) => (a.shiftStart || '').localeCompare(b.shiftStart || ''))
     : [];
 
-  const coverageMetSlots = run.result.coverage.filter((c) => c.deficit === 0).length;
-  const coverageMetPct =
-    run.result.coverage.length > 0
-      ? Math.round((coverageMetSlots / run.result.coverage.length) * 100)
-      : 100;
+  const coverageMetPct = coverageSummary.percentage;
 
   return (
     <div className="space-y-5">
@@ -487,11 +520,11 @@ export function ResultsPage({
             {run.generationStatus === 'incomplete' ? (
               <>
                 <p className="text-xs text-amber-900 dark:text-amber-200">
-                  Os horários e as folgas respeitam as regras obrigatórias. Porém, faltam funcionários em <strong>{run.result.metrics.totalDeficitSlots} períodos</strong> da semana.
+                  {getIncompleteCoverageMessage(run.result.metrics.totalDeficitSlots, unconfiguredSectors)}
                 </p>
-                {(run.result.explainability.unconfiguredSectors?.length || 0) > 0 && (
+                {run.result.metrics.totalDeficitSlots > 0 && unconfiguredSectors.length > 0 && (
                   <p className="text-xs text-amber-900 dark:text-amber-200">
-                    Sem quantidade mínima definida: <strong>{run.result.explainability.unconfiguredSectors?.join(', ')}</strong>.
+                    Sem quantidade mínima definida: <strong>{unconfiguredSectors.join(', ')}</strong>.
                   </p>
                 )}
               </>
@@ -504,7 +537,10 @@ export function ResultsPage({
           {run.generationStatus === 'incomplete' && (
             <button
               type="button"
-              onClick={() => setSubTab('coverage')}
+              onClick={() => {
+                setOnlyDeficits(true);
+                setSubTab('coverage');
+              }}
               className="shrink-0 px-3 py-2 text-xs font-semibold text-amber-950 dark:text-amber-100 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-md hover:bg-amber-100 dark:hover:bg-slate-800"
             >
               Ver períodos com falta
@@ -579,10 +615,10 @@ export function ResultsPage({
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
           <div className="text-xs text-slate-500 dark:text-slate-400">Cobertura mín.</div>
           <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
-            {coverageMetPct}%
+            {coverageMetPct === null ? 'N/D' : `${coverageMetPct}%`}
           </div>
           <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-            {run.result.metrics.totalDeficitSlots} déficit(s)
+            {coverageSummary.detail}
           </div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3.5 py-3">
