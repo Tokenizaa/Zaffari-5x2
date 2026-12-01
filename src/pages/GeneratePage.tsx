@@ -315,14 +315,7 @@ export function GeneratePage({
                 Ajuda (período)
               </button>
             )}
-            <button
-              type="button"
-              onClick={onOpenConfig}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-900 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              Verificar configurações da loja
-            </button>
+
           </div>
         </div>
 
