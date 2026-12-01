@@ -948,7 +948,7 @@ export function GeneratePage({
                 }}
                 className="px-4 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 dark:bg-blue-700 dark:hover:bg-blue-600 rounded-md disabled:opacity-40"
               >
-                Confirmar importação ({importSummary.validCount} válidos)
+                Confirmar importação ({importSummary.validCount} {importSummary.validCount === 1 ? 'válido' : 'válidos'})
               </button>
             </div>
           </div>
