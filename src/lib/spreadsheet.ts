@@ -434,6 +434,26 @@ function normKey(s: string): string {
     .replace(/[^a-z0-9]/g, '');
 }
 
+export function getImportUnitScopeIssue(
+  rows: ReadonlyArray<{ unitName?: string | null }>,
+  selectedUnitName: string
+): string | null {
+  const importedNames = Array.from(
+    new Set(rows.map((row) => (row.unitName || '').trim()).filter(Boolean))
+  );
+  const normalizedNames = new Set(importedNames.map(normKey));
+
+  if (normalizedNames.size > 1) {
+    return `A planilha contém dados de múltiplas unidades (${importedNames.join(', ')}). Importe um arquivo por loja para evitar misturar quadros.`;
+  }
+
+  if (normalizedNames.size === 1 && !normalizedNames.has(normKey(selectedUnitName))) {
+    return `A unidade da planilha (${importedNames[0]}) não corresponde à unidade selecionada (${selectedUnitName}). Selecione a loja correspondente antes de importar.`;
+  }
+
+  return null;
+}
+
 export function detectEmployeesSheetName(sheetNames: string[]): string {
   return (
     sheetNames.find((s) => {
