@@ -380,9 +380,25 @@ export async function parseWorkbookArrayBuffer(
           : 'weekday';
       const slotStart = normalizeTime(r.Horario_Inicio || r.Inicio);
       const slotEnd = normalizeTime(r.Horario_Fim || r.Fim);
-      const minStaff = Number(r.Funcionarios_Minimos ?? r.Minimo ?? 1) || 1;
-      const idealStaff = Number(r.Funcionarios_Ideais ?? r.Ideal ?? minStaff) || minStaff;
-      if (sectorName && slotStart && slotEnd) {
+      const parseStaffCount = (value: unknown): number | null => {
+        const raw = extractCellPrimitive(value);
+        if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+        const parsed = Number(String(raw).trim().replace(',', '.'));
+        return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
+      };
+      const minStaff = parseStaffCount(r.Funcionarios_Minimos ?? r.Minimo);
+      const idealStaffRaw = parseStaffCount(r.Funcionarios_Ideais ?? r.Ideal);
+      // Não inventar mínimo 1 quando a célula estiver vazia ou for zero.
+      // Linha sem mínimo válido ou com ideal abaixo do mínimo não vira demanda.
+      const idealStaff = idealStaffRaw ?? minStaff;
+      if (
+        sectorName &&
+        slotStart &&
+        slotEnd &&
+        minStaff !== null &&
+        idealStaff !== null &&
+        idealStaff >= minStaff
+      ) {
         demandsImported.push({
           unitName: String(r.Unidade || ''),
           sectorName,
