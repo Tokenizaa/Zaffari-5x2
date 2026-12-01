@@ -42,6 +42,7 @@ import {
   type ImportedEmployeeRow,
   type ImportedWorkbookBundle,
 } from './lib/spreadsheet';
+import { filterEmployeesForUnit } from './lib/rosterScope';
 
 const UNIT_CONFIG_STORAGE_KEY = 'zaffari5x2:unit-config:v1';
 
@@ -338,7 +339,7 @@ export default function App() {
     if (dataMode === 'demo' && demoState) return demoState.employees;
     // O quadro é mantido em memória para várias unidades, mas cada escala deve
     // receber exclusivamente os colaboradores da unidade atualmente selecionada.
-    return realEmployees.filter((employee) => employee.unitId === selectedRealUnitId);
+    return filterEmployeesForUnit(realEmployees, selectedRealUnitId);
   }, [dataMode, demoState, realEmployees, selectedRealUnitId]);
 
   const activeStartDate = dataMode === 'demo' && demoState ? demoState.startDate : startDate;
