@@ -36,6 +36,7 @@ import type {
   ThemeMode,
 } from './types/zaffari5x2';
 import {
+  getImportUnitScopeIssue,
   normalizeTime,
   validateImportedRow,
   type ColumnMapping,
@@ -426,6 +427,12 @@ export default function App() {
     rows: ImportedEmployeeRow[],
     unit: Unit
   ) {
+    const unitScopeIssue = getImportUnitScopeIssue(
+      [...rows, ...bundle.demandsImported, ...bundle.operatingHoursImported],
+      unit.name
+    );
+    if (unitScopeIssue) return;
+
     const currentUnitSectors = realSectorsByUnit[unit.id] || buildDefaultSectors(unit);
     const sectorMap = new Map<string, Sector>();
     for (const s of currentUnitSectors) {
@@ -488,6 +495,14 @@ export default function App() {
     setImportedRows(rows);
 
     const targetUnit = realUnits.find((u) => u.id === selectedRealUnitId) || realUnits[0];
+    const unitScopeIssue = targetUnit
+      ? getImportUnitScopeIssue(
+          [...rows, ...bundle.demandsImported, ...bundle.operatingHoursImported],
+          targetUnit.name
+        )
+      : null;
+    if (unitScopeIssue) return;
+
     if (bundle.operatingHoursImported.length > 0 && targetUnit) {
       const currentHours = targetUnit.operatingHours || [];
       const merged = currentHours.map((h) => {
@@ -519,6 +534,13 @@ export default function App() {
     setColumnMapping(mapping);
     setImportedRows(rows);
     const targetUnit = realUnits.find((u) => u.id === selectedRealUnitId) || realUnits[0];
+    const unitScopeIssue = targetUnit && workbook
+      ? getImportUnitScopeIssue(
+          [...rows, ...workbook.demandsImported, ...workbook.operatingHoursImported],
+          targetUnit.name
+        )
+      : null;
+    if (unitScopeIssue) return;
     if (workbook && targetUnit) {
       syncRealSectorsWithImport(workbook, rows, targetUnit);
     }
@@ -551,6 +573,11 @@ export default function App() {
     const targetUnit = realUnits.find((u) => u.id === selectedRealUnitId) || realUnits[0];
     const validRows = importedRows.filter((r) => r.status === 'valid');
     if (!targetUnit || validRows.length === 0) return;
+    const unitScopeIssue = getImportUnitScopeIssue(
+      [...importedRows, ...(workbook?.demandsImported || []), ...(workbook?.operatingHoursImported || [])],
+      targetUnit.name
+    );
+    if (unitScopeIssue) return;
 
     const unitSectors = realSectorsByUnit[targetUnit.id] || buildDefaultSectors(targetUnit);
     const sectorMap = new Map(unitSectors.map((s) => [normalizeText(s.name), s]));
