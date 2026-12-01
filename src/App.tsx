@@ -86,36 +86,63 @@ const DEFAULT_MAPPING: ColumnMapping = {
 };
 
 function buildDefaultSectors(unit: Unit): Sector[] {
-  // Modelo inicial baseado em áreas operacionais comuns do varejo alimentar.
-  // A lista é apenas uma sugestão: cada unidade deve remover o que não existe.
-  // Não são presumidos números de funcionários; a demanda começa sem dimensionamento.
+  // Modelo inicial amplo para supermercados de médio/grande porte.
+  // Cada unidade deve remover ou renomear áreas que não existam na sua operação.
+  // A demanda começa vazia: nenhum quadro de funcionários é presumido.
   const core = [
+    // Operação comercial e atendimento
     'Frente de caixa',
+    'Empacotamento',
+    'Atendimento ao cliente e recepção',
     'Mercearia e reposição',
     'Hortifrúti (FLV)',
     'Açougue',
     'Padaria',
+    'Confeitaria',
     'Frios e laticínios',
     'Bebidas',
     'Congelados',
-    'Depósito e recebimento',
+    'Higiene e limpeza (venda)',
+    'Bazar e utilidades',
+    // Estoque e fluxo de mercadorias
+    'Depósito e armazenagem',
+    'Recebimento e conferência de mercadorias',
     'Prevenção de perdas',
+    'Segurança patrimonial',
+    'Estacionamento e controle de acesso',
+    'Entrega e delivery',
+    'E-commerce e separação de pedidos',
+    // Conservação e infraestrutura
     'Limpeza e conservação',
+    'Serviços gerais',
+    'Manutenção predial',
+    'Manutenção de equipamentos e refrigeração',
+    // Gestão e áreas administrativas
+    'Gerência e liderança de loja',
+    'Recursos humanos e departamento pessoal',
+    'Administrativo',
+    'Financeiro e tesouraria',
+    'Fiscal e controle de documentos',
+    'Compras e relacionamento com fornecedores',
+    'Tecnologia da informação e suporte',
   ];
   const byFormat: Record<Unit['commercialFormat'], string[]> = {
     Supermercado: [],
     Hipermercado: [
       'Peixaria',
       'Rotisseria e refeições prontas',
-      'Confeitaria',
-      'Bazar e utilidades',
-      'Perfumaria e higiene',
-      'E-commerce e separação de pedidos',
+      'Cozinha e lanchonete',
+      'Adega',
+      'Pet shop',
+      'Farmácia',
+      'Guarda-volumes',
+      'Central de monitoramento (CFTV)',
     ],
     Atacadista: [
       'Reposição de pallets e área de atacado',
-      'Separação de pedidos',
+      'Separação de pedidos em volume',
       'Controle de acesso e apoio de loja',
+      'Operação de docas e expedição',
     ],
   };
   const open = unit.operatingHours?.find((hour) => hour.dayType === 'monday')?.openTime || '07:30';
@@ -131,7 +158,6 @@ function buildDefaultSectors(unit: Unit): Sector[] {
     requirements: [],
   }));
 }
-
 function buildActiveLaborRules(config: LaborConfigState): LaborRuleVersion[] {
   if (config.transitionPhase === 'auto_normative') {
     return PORTARIA_2041_RULES.map((template) => ({
