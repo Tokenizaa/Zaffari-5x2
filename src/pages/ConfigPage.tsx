@@ -546,7 +546,8 @@ export function ConfigPage({
                 2. Setores e pessoas necessárias por horário
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Cadastre somente os setores que realmente existem nesta loja. Em cada faixa, informe quantas pessoas precisam estar trabalhando ao mesmo tempo. Mínimo = necessário para operar; desejado = quadro ideal.
+                Lista inicial sugerida para o formato desta loja. Remova os setores que não existem aqui e ajuste os nomes conforme a operação.
+                Os números de funcionários não são presumidos: informe o mínimo e o ideal reais por faixa horária.
               </p>
               <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
                 <span>Setores cadastrados nesta loja: <strong className="text-slate-900 dark:text-slate-100">{sectors.length}</strong></span>
