@@ -1916,9 +1916,9 @@ describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecuti
 
   it('32. Escopo de geração real inclui somente funcionários da unidade selecionada', () => {
     const employees = [
-      makeEmp({ id: 'u1-1', fullName: 'Colaborador Loja 1', unitId: 'u1' }),
-      makeEmp({ id: 'u2-1', fullName: 'Colaborador Loja 2', unitId: 'u2' }),
-      makeEmp({ id: 'u1-2', fullName: 'Outro da Loja 1', unitId: 'u1' }),
+      makeEmp({ id: 'u1-1', fullName: 'Colaborador Loja 1', sectorId: 's1', unitId: 'u1' }),
+      makeEmp({ id: 'u2-1', fullName: 'Colaborador Loja 2', sectorId: 's1', unitId: 'u2' }),
+      makeEmp({ id: 'u1-2', fullName: 'Outro da Loja 1', sectorId: 's1', unitId: 'u1' }),
     ];
 
     expect(filterEmployeesForUnit(employees, 'u1').map((employee) => employee.id)).toEqual([
