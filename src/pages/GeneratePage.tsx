@@ -234,9 +234,9 @@ export function GeneratePage({
 
   return (
     <div className="space-y-6">
-      {/* Header + Demo Test Action */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div>
+      {/* Header + compact actions */}
+      <div className="flex flex-col items-start gap-3">
+        <div className="min-w-0">
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
             Gerar escala 5x2
           </h1>
@@ -245,12 +245,12 @@ export function GeneratePage({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           {onOpenHelp && (
             <button
               type="button"
               onClick={() => onOpenHelp(1)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-blue-900 dark:text-blue-400 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-blue-900 dark:text-blue-400 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md whitespace-nowrap"
             >
               <HelpCircle className="w-3.5 h-3.5" />
               Ajuda
@@ -259,19 +259,21 @@ export function GeneratePage({
           <button
             type="button"
             onClick={() => downloadStandardTemplate()}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0"
+            title="Baixar planilha padrão"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap"
           >
-            <Download className="w-4 h-4 text-blue-900 dark:text-blue-400 shrink-0" />
-            Baixar planilha padrão
+            <Download className="w-3.5 h-3.5 text-blue-900 dark:text-blue-400 shrink-0" />
+            Planilha padrão
           </button>
 
           <button
             type="button"
             onClick={onRunDemoGeneration}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-amber-950 dark:text-amber-100 bg-amber-100 dark:bg-amber-900/60 border border-amber-300 dark:border-amber-700 hover:bg-amber-200 dark:hover:bg-amber-800/70 rounded-md transition-colors whitespace-nowrap shrink-0"
+            title="Executar teste com dados fictícios de exemplo"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-950 dark:text-amber-100 bg-amber-100 dark:bg-amber-900/60 border border-amber-300 dark:border-amber-700 hover:bg-amber-200 dark:hover:bg-amber-800/70 rounded-md transition-colors whitespace-nowrap"
           >
-            <FlaskConical className="w-4 h-4 shrink-0" />
-            TESTAR GERAÇÃO COM DADOS DE EXEMPLO
+            <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+            Testar geração
           </button>
         </div>
       </div>
