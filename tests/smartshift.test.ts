@@ -323,6 +323,7 @@ import {
   extractEmployeesFromRows,
   parseWorkbookArrayBuffer,
   validateImportedRow,
+  getImportUnitScopeIssue,
 } from '../src/lib/spreadsheet.ts';
 import { createApp } from '../server.ts';
 import { calculateSectorCoverage as calculateLocalCoverage } from '../src/engine/optimizerEngine.ts';
@@ -1968,5 +1969,30 @@ describe('Zaffari 5x2 — Revisão funcional de apresentação dos resultados', 
     expect(
       summarizeCoverage([{ deficit: 0, hasConfiguredRequirements: true, isClosedDay: true }], [])
     ).toEqual({ percentage: null, detail: 'Sem demanda configurada' });
+  });
+
+  it('37. Bloqueia importação de múltiplas unidades ou unidade diferente da selecionada', () => {
+    expect(
+      getImportUnitScopeIssue(
+        [
+          { unitName: 'Hiper Zaffari Jardim Botanico' },
+          { unitName: 'Zaffari Moinhos' },
+        ],
+        'Hiper Zaffari Jardim Botânico'
+      )
+    ).toContain('múltiplas unidades');
+
+    expect(
+      getImportUnitScopeIssue([{ unitName: 'Zaffari Moinhos' }], 'Hiper Zaffari Jardim Botânico')
+    ).toContain('não corresponde à unidade selecionada');
+
+    expect(
+      getImportUnitScopeIssue(
+        [{ unitName: 'Hiper Zaffari Jardim Botanico' }],
+        'Hiper Zaffari Jardim Botânico'
+      )
+    ).toBeNull();
+
+    expect(getImportUnitScopeIssue([{ unitName: '' }], 'Hiper Zaffari Jardim Botânico')).toBeNull();
   });
 });
