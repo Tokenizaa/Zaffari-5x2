@@ -336,8 +336,10 @@ export default function App() {
 
   const activeEmployees = useMemo(() => {
     if (dataMode === 'demo' && demoState) return demoState.employees;
-    return realEmployees;
-  }, [dataMode, demoState, realEmployees]);
+    // O quadro é mantido em memória para várias unidades, mas cada escala deve
+    // receber exclusivamente os colaboradores da unidade atualmente selecionada.
+    return realEmployees.filter((employee) => employee.unitId === selectedRealUnitId);
+  }, [dataMode, demoState, realEmployees, selectedRealUnitId]);
 
   const activeStartDate = dataMode === 'demo' && demoState ? demoState.startDate : startDate;
   const activeEndDate = dataMode === 'demo' && demoState ? demoState.endDate : endDate;
