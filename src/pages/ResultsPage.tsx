@@ -63,19 +63,22 @@ export interface CoverageSummary {
 }
 
 export function summarizeCoverage(
-  coverage: ReadonlyArray<{ deficit: number }>,
+  coverage: ReadonlyArray<Pick<CoverageSlotMetric, 'deficit' | 'hasConfiguredRequirements' | 'isClosedDay'>>,
   unconfiguredSectors: readonly string[] = []
 ): CoverageSummary {
-  if (coverage.length === 0) {
+  const configuredSlots = coverage.filter(
+    (slot) => slot.hasConfiguredRequirements !== false && !slot.isClosedDay
+  );
+  if (configuredSlots.length === 0) {
     return { percentage: null, detail: 'Sem demanda configurada' };
   }
 
-  const metSlots = coverage.filter((slot) => slot.deficit === 0).length;
+  const metSlots = configuredSlots.filter((slot) => slot.deficit === 0).length;
   return {
-    percentage: Math.round((metSlots / coverage.length) * 100),
+    percentage: Math.round((metSlots / configuredSlots.length) * 100),
     detail: unconfiguredSectors.length > 0
       ? `${unconfiguredSectors.length} setor(es) sem demanda`
-      : `${coverage.filter((slot) => slot.deficit > 0).length} déficit(s)`,
+      : `${configuredSlots.filter((slot) => slot.deficit > 0).length} déficit(s)`,
   };
 }
 
