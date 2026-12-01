@@ -193,7 +193,7 @@ export function Layout({
           {!isCompact && (
             <div className="px-2.5 pt-1 text-xs text-slate-500 dark:text-slate-400 space-y-0.5">
               <div className="font-mono tabular-nums">Zaffari 5x2 · v3.1</div>
-              <div>Configurações salvas neste dispositivo</div>
+              <div>Configurações salvas localmente</div>
             </div>
           )}
         </div>
@@ -206,7 +206,7 @@ export function Layout({
       {/* Desktop Fixed Sidebar */}
       <aside
         className={`hidden lg:block shrink-0 sticky top-0 h-screen transition-all duration-150 ${
-          collapsed ? 'w-16' : 'w-72'
+          collapsed ? 'w-16' : 'w-60'
         }`}
       >
         {renderSidebarInner(false)}
