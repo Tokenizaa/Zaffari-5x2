@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import ExcelJS from 'exceljs';
+import { getIncompleteCoverageMessage, summarizeCoverage } from '../src/pages/ResultsPage.tsx';
 
 const tmpDb = path.join(os.tmpdir(), `smartshift-test-${Date.now()}.db`);
 process.env.SMARTSHIFT_DB_PATH = tmpDb;
@@ -1932,6 +1933,28 @@ describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecuti
 
 });
 
+describe('Zaffari 5x2 — Revisão funcional de apresentação dos resultados', () => {
+  it('34. Não apresenta 100% quando nenhuma demanda está configurada', () => {
+    expect(summarizeCoverage([], ['Frente de caixa', 'Padaria'])).toEqual({
+      percentage: null,
+      detail: 'Sem demanda configurada',
+    });
+    expect(getIncompleteCoverageMessage(0, ['Frente de caixa', 'Padaria'])).toContain(
+      'A demanda mínima ainda não foi configurada'
+    );
+  });
 
-
-
+  it('35. Calcula cobertura apenas sobre faixas existentes e sinaliza setores sem demanda', () => {
+    expect(summarizeCoverage([{ deficit: 0 }, { deficit: 1 }], [])).toEqual({
+      percentage: 50,
+      detail: '1 déficit(s)',
+    });
+    expect(summarizeCoverage([{ deficit: 0 }, { deficit: 0 }], ['Padaria'])).toEqual({
+      percentage: 100,
+      detail: '1 setor(es) sem demanda',
+    });
+    expect(getIncompleteCoverageMessage(2, ['Padaria'])).toContain(
+      'faltam funcionários em 2 períodos da semana'
+    );
+  });
+});
