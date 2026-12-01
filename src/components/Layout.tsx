@@ -193,7 +193,7 @@ export function Layout({
           {!isCompact && (
             <div className="px-2.5 pt-1 text-xs text-slate-500 dark:text-slate-400 space-y-0.5">
               <div className="font-mono tabular-nums">Zaffari 5x2 · v3.1</div>
-              <div>Modo local em memória</div>
+              <div>Configurações salvas neste dispositivo</div>
             </div>
           )}
         </div>
@@ -253,7 +253,7 @@ export function Layout({
               </span>
             )}
             <span className="hidden sm:inline text-slate-500 dark:text-slate-400 whitespace-nowrap">
-              {hasActiveResult ? 'Resultado disponível em sessão' : 'Sessão local (dados em memória)'}
+              {hasActiveResult ? 'Resultado disponível nesta sessão' : 'Configurações salvas no dispositivo · escalas temporárias'}
             </span>
           </div>
         </div>
@@ -283,7 +283,7 @@ export function Layout({
                 <strong>Processamento 100% local:</strong> todas as planilhas importadas, cadastros manuais, cálculos matemáticos de escala 5x2, validações trabalhistas e exportações em PDF/Excel são processados diretamente no seu navegador, sem envio de dados para servidores externos.
               </p>
               <p>
-                <strong>Persistência temporária:</strong> os dados desta operação ficam mantidos apenas na memória da sessão atual. Ao atualizar ou fechar a página, os registros temporários são descartados — lembre-se de exportar a escala finalizada.
+                <strong>O que fica salvo:</strong> horários de funcionamento, setores, demanda por faixa horária e regras da unidade são gravados neste dispositivo e permanecem após atualizar a página. <strong>Funcionários, planilhas importadas e escalas geradas ainda são temporários:</strong> permanecem apenas durante a sessão; exporte a escala finalizada antes de fechar a página.
               </p>
               <p>
                 <strong>Separação de dados demonstrativos:</strong> ao acionar o modo de demonstração, os dados fictícios ficam isolados e identificados em todas as telas e arquivos exportados, sem misturar com seus dados reais.
