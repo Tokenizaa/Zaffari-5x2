@@ -85,10 +85,51 @@ const DEFAULT_MAPPING: ColumnMapping = {
   notes: '',
 };
 
-function buildDefaultSectors(_unit: Unit): Sector[] {
-  // A rede não fornece uma matriz pública e confirmada de setores/lotação por unidade.
-  // Começar vazio evita inventar setores e necessidades de pessoal para cada loja.
-  return [];
+function buildDefaultSectors(unit: Unit): Sector[] {
+  // Modelo inicial baseado em áreas operacionais comuns do varejo alimentar.
+  // A lista é apenas uma sugestão: cada unidade deve remover o que não existe.
+  // Não são presumidos números de funcionários; a demanda começa sem dimensionamento.
+  const core = [
+    'Frente de caixa',
+    'Mercearia e reposição',
+    'Hortifrúti (FLV)',
+    'Açougue',
+    'Padaria',
+    'Frios e laticínios',
+    'Bebidas',
+    'Congelados',
+    'Depósito e recebimento',
+    'Prevenção de perdas',
+    'Limpeza e conservação',
+  ];
+  const byFormat: Record<Unit['commercialFormat'], string[]> = {
+    Supermercado: [],
+    Hipermercado: [
+      'Peixaria',
+      'Rotisseria e refeições prontas',
+      'Confeitaria',
+      'Bazar e utilidades',
+      'Perfumaria e higiene',
+      'E-commerce e separação de pedidos',
+    ],
+    Atacadista: [
+      'Reposição de pallets e área de atacado',
+      'Separação de pedidos',
+      'Controle de acesso e apoio de loja',
+    ],
+  };
+  const open = unit.operatingHours?.find((hour) => hour.dayType === 'monday')?.openTime || '07:30';
+  const close = unit.operatingHours?.find((hour) => hour.dayType === 'monday')?.closeTime || '22:00';
+  return [...core, ...byFormat[unit.commercialFormat]].map((name, index) => ({
+    id: `sec-template-${unit.id}-${index + 1}`,
+    unitId: unit.id,
+    code: name.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '').slice(0, 5).toUpperCase(),
+    name,
+    openTime: open,
+    closeTime: close,
+    active: true,
+    requirements: [],
+  }));
 }
 
 function buildActiveLaborRules(config: LaborConfigState): LaborRuleVersion[] {
@@ -286,7 +327,7 @@ export default function App() {
     const targetUnit = realUnits.find((u) => u.id === unitId);
     if (targetUnit) {
       setRealSectorsByUnit((prev) =>
-        prev[unitId] ? prev : { ...prev, [unitId]: buildDefaultSectors(targetUnit) }
+        prev[unitId]?.length ? prev : { ...prev, [unitId]: buildDefaultSectors(targetUnit) }
       );
     }
   }
