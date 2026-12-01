@@ -1957,4 +1957,16 @@ describe('Zaffari 5x2 — Revisão funcional de apresentação dos resultados', 
       'faltam funcionários em 2 períodos da semana'
     );
   });
+
+  it('36. Não conta faixas não configuradas ou dias fechados como cobertura de 100%', () => {
+    expect(
+      summarizeCoverage(
+        [{ deficit: 0, hasConfiguredRequirements: false, isClosedDay: false }],
+        ['Frente de caixa', 'Padaria']
+      )
+    ).toEqual({ percentage: null, detail: 'Sem demanda configurada' });
+    expect(
+      summarizeCoverage([{ deficit: 0, hasConfiguredRequirements: true, isClosedDay: true }], [])
+    ).toEqual({ percentage: null, detail: 'Sem demanda configurada' });
+  });
 });
