@@ -325,6 +325,7 @@ import {
 } from '../src/lib/spreadsheet.ts';
 import { createApp } from '../server.ts';
 import { calculateSectorCoverage as calculateLocalCoverage } from '../src/engine/optimizerEngine.ts';
+import { filterEmployeesForUnit } from '../src/lib/rosterScope.ts';
 
 function makeEmp(partial: Partial<Employee> & { id: string; fullName: string; sectorId: string }): Employee {
   return {
@@ -1910,6 +1911,22 @@ describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecuti
         minStaff: 2,
         idealStaff: 2,
       },
+    ]);
+  });
+
+  it('32. Escopo de geração real inclui somente funcionários da unidade selecionada', () => {
+    const employees = [
+      makeEmp({ id: 'u1-1', fullName: 'Colaborador Loja 1', unitId: 'u1' }),
+      makeEmp({ id: 'u2-1', fullName: 'Colaborador Loja 2', unitId: 'u2' }),
+      makeEmp({ id: 'u1-2', fullName: 'Outro da Loja 1', unitId: 'u1' }),
+    ];
+
+    expect(filterEmployeesForUnit(employees, 'u1').map((employee) => employee.id)).toEqual([
+      'u1-1',
+      'u1-2',
+    ]);
+    expect(filterEmployeesForUnit(employees, 'u2').map((employee) => employee.id)).toEqual([
+      'u2-1',
     ]);
   });
 
