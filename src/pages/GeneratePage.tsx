@@ -14,7 +14,7 @@ import {
   Trash2,
   HelpCircle,
 } from 'lucide-react';
-import type { Employee, ScheduleStrategy, Unit } from '../types/smartshift';
+import type { Employee, ScheduleStrategy, Sector, Unit } from '../types/smartshift';
 import type { LaborConfigState } from '../types/zaffari5x2';
 import {
   autoDetectColumnMapping,
