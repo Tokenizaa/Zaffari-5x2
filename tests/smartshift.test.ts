@@ -1870,6 +1870,49 @@ describe('Zaffari 5x2 (Rodada de Correção — Motor 5x2, Folgas Não Consecuti
       }
     }
   });
+  it('31. Importação de demanda não inventa mínimo 1, preserva zero e rejeita valores inconsistentes', async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Demanda');
+    ws.addRow([
+      'Unidade',
+      'Setor',
+      'Dia_Semana',
+      'Horario_Inicio',
+      'Horario_Fim',
+      'Funcionarios_Minimos',
+      'Funcionarios_Ideais',
+    ]);
+    ws.addRow(['Loja Teste', 'Limpeza', 'Segunda', '08:00', '12:00', '', 3]);
+    ws.addRow(['Loja Teste', 'Segurança', 'Segunda', '08:00', '12:00', 0, 0]);
+    ws.addRow(['Loja Teste', 'Caixa', 'Segunda', '08:00', '12:00', 2, '']);
+    ws.addRow(['Loja Teste', 'Padaria', 'Segunda', '08:00', '12:00', 2, 1]);
+    ws.addRow(['Loja Teste', 'Depósito', 'Segunda', '08:00', '12:00', -1, 2]);
+
+    const buffer = await wb.xlsx.writeBuffer();
+    const bundle = await parseWorkbookArrayBuffer(buffer, 'demanda-validacao.xlsx');
+
+    expect(bundle.demandsImported).toEqual([
+      {
+        unitName: 'Loja Teste',
+        sectorName: 'Segurança',
+        dayType: 'weekday',
+        slotStart: '08:00',
+        slotEnd: '12:00',
+        minStaff: 0,
+        idealStaff: 0,
+      },
+      {
+        unitName: 'Loja Teste',
+        sectorName: 'Caixa',
+        dayType: 'weekday',
+        slotStart: '08:00',
+        slotEnd: '12:00',
+        minStaff: 2,
+        idealStaff: 2,
+      },
+    ]);
+  });
+
 });
 
 
